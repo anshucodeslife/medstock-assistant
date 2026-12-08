@@ -1,0 +1,12 @@
+[project]
+name = "medstock-sentinel"
+version = "1.0.0"
+description = "Predicts essential-medicine stockouts and recommends orders and transfers."
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.coverage.run]
+source = ["app"]

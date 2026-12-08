@@ -1,0 +1,62 @@
+{
+  "_comment": "Synthetic demo data. Stock rows: [stock, on_order, lead_time_days, expiry_days, base_daily_use, trend]. trend is the fractional change in demand over the 28-day history.",
+  "history_days": 28,
+  "facilities": [
+    {"id": "phc-rampur", "name": "Rampur PHC", "kind": "Primary Health Centre", "district": "Demo District", "lat": 20.00, "lon": 73.80},
+    {"id": "phc-sonpur", "name": "Sonpur PHC", "kind": "Primary Health Centre", "district": "Demo District", "lat": 20.12, "lon": 73.92},
+    {"id": "chc-devgarh", "name": "Devgarh CHC", "kind": "Community Health Centre", "district": "Demo District", "lat": 20.05, "lon": 73.70},
+    {"id": "sc-kalyani", "name": "Kalyani Sub-Centre", "kind": "Sub-Centre", "district": "Demo District", "lat": 19.90, "lon": 73.88}
+  ],
+  "medicines": [
+    {"id": "amox-250", "name": "Amoxicillin 250 mg", "unit": "capsule", "essential": true},
+    {"id": "pcm-500", "name": "Paracetamol 500 mg", "unit": "tablet", "essential": true},
+    {"id": "ors", "name": "ORS", "unit": "sachet", "essential": true},
+    {"id": "zinc-20", "name": "Zinc 20 mg", "unit": "tablet", "essential": true},
+    {"id": "ifa", "name": "Iron-Folic Acid", "unit": "tablet", "essential": true},
+    {"id": "metf-500", "name": "Metformin 500 mg", "unit": "tablet", "essential": true},
+    {"id": "insulin-r", "name": "Regular Insulin 10 ml", "unit": "vial", "essential": true},
+    {"id": "cetirizine-10", "name": "Cetirizine 10 mg", "unit": "tablet", "essential": false}
+  ],
+  "stock": {
+    "phc-rampur": {
+      "amox-250": [600, 0, 10, 240, 30, 0.0],
+      "pcm-500": [2400, 0, 10, 300, 60, 0.0],
+      "ors": [90, 0, 10, 365, 25, 0.6],
+      "zinc-20": [200, 0, 10, 365, 20, 0.5],
+      "ifa": [3000, 0, 14, 200, 80, 0.0],
+      "metf-500": [900, 0, 10, 180, 45, 0.0],
+      "insulin-r": [12, 0, 14, 60, 1.2, 0.0],
+      "cetirizine-10": [400, 0, 10, 400, 8, 0.0]
+    },
+    "phc-sonpur": {
+      "amox-250": [1800, 0, 10, 120, 25, 0.0],
+      "pcm-500": [700, 500, 10, 300, 55, 0.0],
+      "ors": [1400, 0, 10, 365, 15, 0.0],
+      "zinc-20": [900, 0, 10, 365, 12, 0.0],
+      "ifa": [500, 0, 14, 200, 70, 0.1],
+      "metf-500": [2600, 0, 10, 40, 30, 0.0],
+      "insulin-r": [30, 0, 14, 60, 0.8, 0.0],
+      "cetirizine-10": [50, 0, 10, 400, 6, 0.0]
+    },
+    "chc-devgarh": {
+      "amox-250": [4000, 0, 7, 365, 70, 0.0],
+      "pcm-500": [6000, 0, 7, 365, 150, 0.0],
+      "ors": [800, 0, 7, 365, 40, 0.2],
+      "zinc-20": [300, 400, 7, 365, 30, 0.0],
+      "ifa": [5000, 0, 10, 300, 120, 0.0],
+      "metf-500": [1500, 0, 7, 365, 90, 0.1],
+      "insulin-r": [40, 0, 10, 60, 4, 0.3],
+      "cetirizine-10": [600, 0, 7, 400, 15, 0.0]
+    },
+    "sc-kalyani": {
+      "amox-250": [60, 0, 14, 365, 8, 0.3],
+      "pcm-500": [300, 0, 14, 365, 20, 0.0],
+      "ors": [0, 0, 14, 365, 10, 0.4],
+      "zinc-20": [150, 0, 14, 365, 6, 0.0],
+      "ifa": [800, 0, 14, 200, 25, 0.0],
+      "metf-500": [100, 0, 14, 365, 10, 0.0],
+      "insulin-r": [0, 0, 14, 60, 0, 0.0],
+      "cetirizine-10": [80, 0, 14, 400, 3, 0.0]
+    }
+  }
+}

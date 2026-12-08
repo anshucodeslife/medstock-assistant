@@ -1,0 +1,155 @@
+"""Demand forecasting and stockout-risk classification.
+
+Pure functions only (no I/O) so the core decision logic is easy to test.
+
+Method
+------
+* Daily demand: exponentially weighted moving average (EWMA) of recent usage,
+  so a sudden rise (e.g. a diarrhoea outbreak) shows up within days.
+* Safety stock: ``z * sigma * sqrt(lead_time)``. Essential medicines use a
+  98% service level (z = 2.05), others 95% (z = 1.65).
+* Reorder point: ``demand * lead_time + safety_stock``.
+* Order-up-to level: ``demand * (lead_time + review_period) + safety_stock``.
+"""
+
+from __future__ import annotations
+
+import math
+from datetime import date, timedelta
+from statistics import fmean, pstdev
+
+from app.models import Facility, Forecast, Medicine, RiskLevel, StockItem
+
+EWMA_ALPHA = 0.3
+Z_ESSENTIAL = 2.05
+Z_STANDARD = 1.65
+TREND_THRESHOLD = 0.15  # +/-15% change between recent and earlier demand
+
+
+def ewma(values: list[int] | list[float], alpha: float = EWMA_ALPHA) -> float:
+    """Exponentially weighted moving average; 0.0 for an empty series."""
+    if not values:
+        return 0.0
+    avg = float(values[0])
+    for value in values[1:]:
+        avg = alpha * value + (1 - alpha) * avg
+    return avg
+
+
+def demand_trend(values: list[int]) -> str:
+    """Compare the last 7 days with the period before to label the trend."""
+    if len(values) < 14:
+        return "stable"
+    recent, earlier = fmean(values[-7:]), fmean(values[:-7])
+    if earlier == 0:
+        return "rising" if recent > 0 else "stable"
+    change = (recent - earlier) / earlier
+    if change > TREND_THRESHOLD:
+        return "rising"
+    if change < -TREND_THRESHOLD:
+        return "falling"
+    return "stable"
+
+
+def classify_risk(
+    stock: int,
+    on_order: int,
+    avg_demand: float,
+    days_to_stockout: float | None,
+    lead_time: int,
+    reorder_point: int,
+    review_period: int,
+) -> RiskLevel:
+    """Decide how urgent the stock position is.
+
+    Pending orders are assumed to arrive at the end of the lead time, so they
+    cannot prevent a stockout that happens before then.
+    """
+    if avg_demand <= 0:
+        return RiskLevel.OK
+    if stock == 0 or (days_to_stockout is not None and days_to_stockout < lead_time):
+        return RiskLevel.CRITICAL
+    if stock + on_order <= reorder_point:
+        return RiskLevel.HIGH
+    if days_to_stockout is not None and days_to_stockout <= lead_time + review_period:
+        return RiskLevel.MEDIUM
+    return RiskLevel.OK
+
+
+def _reason(risk: RiskLevel, days: float | None, lead: int, trend: str, waste: int, unit: str) -> str:
+    parts: list[str] = []
+    if days is None:
+        parts.append("No recent demand recorded.")
+    elif days == 0:
+        parts.append("Out of stock now.")
+    else:
+        parts.append(f"About {days:.0f} days of stock left; resupply takes {lead} days.")
+    if risk is RiskLevel.CRITICAL and days:
+        parts.append("Stock runs out before a new order can arrive.")
+    elif risk is RiskLevel.HIGH:
+        parts.append("Stock including pending orders is below the reorder point.")
+    if trend == "rising":
+        parts.append("Demand is rising.")
+    if waste:
+        parts.append(f"About {waste} {unit}s may expire before use.")
+    return " ".join(parts)
+
+
+def forecast_item(
+    item: StockItem,
+    medicine: Medicine,
+    facility: Facility,
+    today: date,
+    review_period: int,
+) -> Forecast:
+    """Build the full forecast and recommendation for one stock item."""
+    usage = item.daily_usage
+    avg = ewma(usage)
+    sigma = pstdev(usage) if len(usage) > 1 else 0.0
+    z = Z_ESSENTIAL if medicine.essential else Z_STANDARD
+    lead = item.lead_time_days
+
+    safety = math.ceil(z * sigma * math.sqrt(lead)) if avg > 0 else 0
+    reorder_point = math.ceil(avg * lead) + safety
+    order_up_to = avg * (lead + review_period) + safety
+    recommended = max(0, math.ceil(order_up_to - item.stock - item.on_order)) if avg > 0 else 0
+
+    days = round(item.stock / avg, 1) if avg > 0 else None
+    stockout_date = today + timedelta(days=math.floor(days)) if days is not None else None
+
+    waste = 0
+    if item.expiry_days is not None and avg > 0:
+        waste = max(0, math.floor(item.stock - avg * item.expiry_days))
+    elif item.expiry_days is not None and avg == 0:
+        waste = item.stock if item.expiry_days == 0 else 0
+
+    trend = demand_trend(usage)
+    risk = classify_risk(item.stock, item.on_order, avg, days, lead, reorder_point, review_period)
+
+    return Forecast(
+        facility_id=facility.id,
+        facility_name=facility.name,
+        medicine_id=medicine.id,
+        medicine_name=medicine.name,
+        unit=medicine.unit,
+        essential=medicine.essential,
+        stock=item.stock,
+        on_order=item.on_order,
+        lead_time_days=lead,
+        avg_daily_demand=round(avg, 2),
+        trend=trend,  # type: ignore[arg-type]
+        days_to_stockout=days,
+        stockout_date=stockout_date,
+        safety_stock=safety,
+        reorder_point=reorder_point,
+        recommended_order=recommended,
+        expiring_waste=waste,
+        risk=risk,
+        reason=_reason(risk, days, lead, trend, waste, medicine.unit),
+    )
+
+
+def priority_key(f: Forecast) -> tuple[int, int, float]:
+    """Sort key: most urgent risk first, essential medicines first, then fewest days left."""
+    days = f.days_to_stockout if f.days_to_stockout is not None else math.inf
+    return (f.risk.rank, 0 if f.essential else 1, days)
