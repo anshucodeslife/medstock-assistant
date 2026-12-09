@@ -3,6 +3,7 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 
+from app import gemini
 from app.config import Settings
 from app.main import create_app, get_today
 from app.store import InventoryStore
@@ -11,15 +12,23 @@ TODAY = date(2026, 12, 8)
 
 
 def make_settings(**overrides) -> Settings:
-    base = dict(
-        gemini_api_key=None,
-        gemini_model="gemini-2.5-flash",
-        gemini_timeout_s=5.0,
-        review_period_days=14,
-        rate_limit_per_minute=1000,
-    )
+    base = {
+        "gemini_api_key": None,
+        "gemini_model": "gemini-2.5-flash",
+        "gemini_timeout_s": 5.0,
+        "review_period_days": 14,
+        "rate_limit_per_minute": 1000,
+    }
     base.update(overrides)
     return Settings(**base)
+
+
+@pytest.fixture(autouse=True)
+def _clear_gemini_cache():
+    """Each test starts with an empty Gemini answer cache."""
+    gemini._cache.clear()
+    yield
+    gemini._cache.clear()
 
 
 @pytest.fixture

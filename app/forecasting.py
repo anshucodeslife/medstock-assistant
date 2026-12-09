@@ -137,7 +137,7 @@ def forecast_item(
         on_order=item.on_order,
         lead_time_days=lead,
         avg_daily_demand=round(avg, 2),
-        trend=trend,  # type: ignore[arg-type]
+        trend=trend,
         days_to_stockout=days,
         stockout_date=stockout_date,
         safety_stock=safety,

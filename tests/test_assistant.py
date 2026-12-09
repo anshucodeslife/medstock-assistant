@@ -151,3 +151,34 @@ def test_rate_limiter_window():
     assert not rl.allow("a", now=2)
     assert rl.allow("b", now=2)  # separate clients
     assert rl.allow("a", now=62)  # window slid
+
+
+def _ctx(store, facility_id="phc-rampur"):
+    return assistant.Context("pharmacist", facility_id, "Test PHC", None)
+
+
+@pytest.mark.parametrize(
+    "intent,expected",
+    [
+        ("redistribution", "No transfers are needed"),
+        ("expiry", "expected to expire before use"),
+        ("reorder", "No orders are needed"),
+        ("overview", "Good news"),
+    ],
+)
+def test_build_facts_when_nothing_to_report(store, intent, expected):
+    lines = assistant.build_facts(intent, _ctx(store), [], [])
+    assert expected in lines[0]
+
+
+def test_days_text_without_demand(store):
+    f = store.forecasts(TODAY)[0].model_copy(update={"days_to_stockout": None})
+    assert assistant._days_text(f) == "no recent use"
+
+
+def test_rate_limiter_bounds_tracked_clients():
+    rl = RateLimiter(limit=5)
+    rl.MAX_TRACKED_CLIENTS = 2
+    for ip in ("a", "b", "c", "d"):
+        rl.allow(ip, now=0)
+    assert len(rl._hits) <= 3

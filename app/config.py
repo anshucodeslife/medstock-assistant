@@ -32,6 +32,8 @@ class Settings:
     gemini_timeout_s: float
     review_period_days: int
     rate_limit_per_minute: int
+    google_cloud_project: str | None = None
+    max_body_bytes: int = 16_384
 
     @property
     def gemini_enabled(self) -> bool:
@@ -48,4 +50,6 @@ def get_settings() -> Settings:
         gemini_timeout_s=float(_env_int("GEMINI_TIMEOUT_S", 12, 1, 60)),
         review_period_days=_env_int("REVIEW_PERIOD_DAYS", 14, 1, 90),
         rate_limit_per_minute=_env_int("RATE_LIMIT_PER_MINUTE", 30, 1, 1000),
+        google_cloud_project=os.getenv("GOOGLE_CLOUD_PROJECT", "").strip() or None,
+        max_body_bytes=_env_int("MAX_BODY_BYTES", 16_384, 1_024, 1_048_576),
     )

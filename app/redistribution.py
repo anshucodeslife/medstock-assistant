@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from urllib.parse import urlencode
 
 from app.forecasting import priority_key
 from app.models import Facility, Forecast, RiskLevel, Transfer
@@ -22,6 +23,22 @@ def haversine_km(a: Facility, b: Facility) -> float:
     lat1, lon1, lat2, lon2 = map(math.radians, (a.lat, a.lon, b.lat, b.lon))
     h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
     return 2 * EARTH_RADIUS_KM * math.asin(math.sqrt(h))
+
+
+GOOGLE_MAPS_DIRECTIONS = "https://www.google.com/maps/dir/"
+
+
+def maps_directions_url(origin: Facility, destination: Facility) -> str:
+    """Google Maps driving directions between two facilities (Maps URLs API, no key needed)."""
+    query = urlencode(
+        {
+            "api": "1",
+            "origin": f"{origin.lat},{origin.lon}",
+            "destination": f"{destination.lat},{destination.lon}",
+            "travelmode": "driving",
+        }
+    )
+    return f"{GOOGLE_MAPS_DIRECTIONS}?{query}"
 
 
 def bridging_need(f: Forecast) -> int:
@@ -84,6 +101,7 @@ def plan_transfers(
                         to_facility_name=receiver.facility_name,
                         quantity=qty,
                         distance_km=round(distance, 1),
+                        maps_url=maps_directions_url(facilities[donor_id], to_fac),
                     )
                 )
     return transfers

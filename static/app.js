@@ -115,9 +115,16 @@ function renderTransfers(transfers) {
     return;
   }
   els.transfers.replaceChildren(
-    ...transfers.map((t) =>
-      el("li", {}, `${t.quantity} ${t.unit}s of ${t.medicine_name}: ${t.from_facility_name} → ${t.to_facility_name} (${t.distance_km} km)`),
-    ),
+    ...transfers.map((t) => {
+      const li = el("li", {}, `${t.quantity} ${t.unit}s of ${t.medicine_name}: ${t.from_facility_name} → ${t.to_facility_name} (${t.distance_km} km). `);
+      // Only allow Google Maps URLs from the server, opened safely in a new tab.
+      if (typeof t.maps_url === "string" && t.maps_url.startsWith("https://www.google.com/maps/")) {
+        const link = el("a", { href: t.maps_url, target: "_blank", rel: "noopener noreferrer", className: "maps-link" }, "Route on Google Maps");
+        link.append(el("span", { className: "visually-hidden" }, ` from ${t.from_facility_name} to ${t.to_facility_name} (opens in a new tab)`));
+        li.append(link);
+      }
+      return li;
+    }),
   );
 }
 
@@ -134,6 +141,7 @@ async function ask(message) {
   addMessage(trimmed, "user");
   const button = els.chatForm.querySelector("button");
   button.disabled = true;
+  els.log.setAttribute("aria-busy", "true");
   try {
     const res = await api("/api/assistant", {
       method: "POST",
@@ -144,6 +152,7 @@ async function ask(message) {
     addMessage(err.message, "error");
   } finally {
     button.disabled = false;
+    els.log.setAttribute("aria-busy", "false");
   }
 }
 

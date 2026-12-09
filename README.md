@@ -54,12 +54,24 @@ A new order takes the full lead time; a transfer from a nearby facility arrives 
 - **Receivers**: critical or high-risk facilities. They need enough to bridge until resupply arrives.
 - **Donors**: facilities with OK risk, giving only what is **above their own order-up-to level**, so a donor never puts itself at risk.
 - Greedy matching, most urgent receiver first and **nearest donor first** (haversine distance, maximum 100 km).
+- Each transfer carries a **Google Maps driving-directions link** from donor to receiver, so the driver can leave straight away.
 
 ### 4. The assistant ([app/assistant.py](app/assistant.py))
 1. **Detect intent**: overview, a single medicine's status, reorder, transfers, expiry or help. It also recognises medicine names such as "insulin", "ORS" or "iron".
 2. **Apply role and facility context**: data is scoped to what that user is responsible for.
 3. **Build grounded facts**: a deterministic answer from the computed forecasts.
 4. **Rephrase with Gemini** (optional): Gemini receives the facts, the role and the question. Its system instruction requires it to use only those facts, never change numbers and give no clinical advice. The question is wrapped as untrusted input to reduce prompt-injection risk. On any error or timeout, the rule-based answer is returned instead.
+
+## Google services used
+
+| Service | How it is used |
+|---|---|
+| **Gemini API** (`gemini-2.5-flash`) | Rephrases the computed facts for each role, with a strict grounding instruction, low temperature, platform safety settings and a cached answer per prompt ([app/gemini.py](app/gemini.py)) |
+| **Google Maps** (Maps URLs) | Driving directions for every suggested transfer ([app/redistribution.py](app/redistribution.py)) |
+| **Cloud Run** | Serverless hosting of the container (non-root, slim image) |
+| **Cloud Build + Artifact Registry** | [cloudbuild.yaml](cloudbuild.yaml) lints, type-checks and tests, then builds, pushes and deploys |
+| **Secret Manager** | Holds `GEMINI_API_KEY`; injected into Cloud Run at deploy time |
+| **Cloud Logging + Cloud Trace** | Logs are structured JSON with `severity`, latency and request id, linked to the request trace via `X-Cloud-Trace-Context` ([app/logging_config.py](app/logging_config.py)) |
 
 ## How the solution works
 
@@ -83,21 +95,25 @@ app/
   forecasting.py     Demand, safety stock, reorder point, risk (pure functions)
   redistribution.py  Transfer planning between nearby facilities (pure functions)
   store.py           Thread-safe in-memory store with cached forecasts
-  gemini.py          Minimal async Gemini REST client with safe fallback
-  security.py        Security headers and rate limiting
+  gemini.py          Async Gemini REST client: safety settings, TTL cache, safe fallback
+  security.py        Security headers, body size limit, rate limiting, request context
+  logging_config.py  Cloud Logging structured JSON logs with trace correlation
   config.py          Environment-based settings
   models.py          Pydantic models (validation)
   data/sample_inventory.json   Synthetic demo data
 static/              Accessible HTML/CSS/JS frontend (no build step)
-tests/               pytest suite (65 tests, ~97% coverage)
+tests/               pytest suite (90 tests, 99% line and branch coverage)
+.github/workflows/   CI: ruff lint and format, mypy --strict, pytest with coverage gate
+cloudbuild.yaml      Google Cloud Build pipeline to Cloud Run
 ```
 
 ## Quality in each evaluation area
 
-- **Security**: strict Pydantic validation on every input (ID patterns, length and number limits); Content-Security-Policy with no inline scripts; `nosniff`, `X-Frame-Options: DENY`, HSTS and other headers; per-client rate limiting on POST endpoints; the API key is read only from the environment and never logged; the frontend renders server text with `textContent` only (no XSS); prompt-injection guard; the container runs as a non-root user.
-- **Efficiency**: forecasts and transfers are computed once and cached until the next stock update; algorithms are O(n) per item and O(n log n) for sorting; the LLM is skipped for help requests; the Docker image is slim with four runtime dependencies.
-- **Testing**: unit tests for forecasting maths, risk rules, transfer matching, intent detection and the Gemini client (mocked: success, HTTP error, empty response), plus API tests covering validation, 404 and 422 errors, rate limiting and security headers.
-- **Accessibility**: semantic landmarks, a skip link, labelled controls, a table with caption and `scope` attributes, `aria-live` chat and status updates, risk shown as **text and colour** (not colour alone), WCAG AA contrast, visible focus rings, 44 px touch targets, `prefers-reduced-motion` support and a responsive layout.
+- **Code quality**: small modules with one job each, pure functions for the maths, full type hints checked by `mypy --strict`, `ruff` lint and format, and a GitHub Actions CI workflow.
+- **Security**: strict Pydantic validation on every input (ID patterns, length and number limits); request body size limit (413) checked before reading; Content-Security-Policy with no inline scripts; `nosniff`, `X-Frame-Options: DENY`, HSTS and other headers; `Cache-Control: no-store` on API data; per-client rate limiting on POST endpoints that cannot be bypassed by forging `X-Forwarded-For`; the API key comes from Secret Manager or the environment and is never logged; Gemini safety settings; the frontend renders server text with `textContent` only (no XSS) and accepts only Google Maps links; prompt-injection guard; the container runs as a non-root user.
+- **Efficiency**: forecasts and transfers are computed once and cached until the next stock update; identical Gemini prompts are answered from a bounded TTL cache (the prompt contains the stock facts, so a stock update never returns a stale answer); algorithms are O(n) per item and O(n log n) for sorting; the LLM is skipped for help requests; the Docker image is slim with four runtime dependencies.
+- **Testing**: 90 tests at 99% line and branch coverage, with a 95% gate in CI. Unit tests for forecasting maths, risk rules, transfer matching, intent detection, the Gemini client and its cache, and the Cloud Logging formatter, plus API tests covering validation, 404, 411, 413, 422 and 429 errors, forged-header rate limiting, request ids and security headers.
+- **Accessibility**: semantic landmarks, a skip link, labelled controls, a table with caption and `scope` attributes, `aria-live` chat and status updates with `aria-busy` while the assistant thinks, risk shown as **text and colour** (not colour alone), map links with screen-reader context and a new-tab warning, WCAG AA contrast, visible focus rings, 44 px touch targets, `prefers-reduced-motion` support and a responsive layout.
 
 ## Run locally
 
@@ -106,11 +122,20 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
 pip install -r requirements-dev.txt
 pytest --cov                       # run tests
+ruff check . && mypy               # lint and type-check
 uvicorn app.main:app --reload      # open http://127.0.0.1:8000
 ```
 Optional: set `GEMINI_API_KEY` (see [.env.example](.env.example)) to turn on Gemini-generated answers.
 
 ## Deploy to Google Cloud Run
+
+With Cloud Build (tests, image in Artifact Registry, deploy):
+
+```bash
+gcloud builds submit --config cloudbuild.yaml
+```
+
+Or directly from source:
 
 ```bash
 gcloud run deploy medstock-sentinel \

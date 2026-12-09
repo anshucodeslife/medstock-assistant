@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
-from enum import Enum
+from enum import StrEnum
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -13,7 +13,7 @@ ID_PATTERN = r"^[a-z0-9-]{1,40}$"
 Role = Literal["pharmacist", "district_officer", "health_worker"]
 
 
-class RiskLevel(str, Enum):
+class RiskLevel(StrEnum):
     """Stockout risk, ordered from most to least urgent."""
 
     CRITICAL = "critical"
@@ -93,6 +93,7 @@ class Transfer(BaseModel):
     to_facility_name: str
     quantity: int = Field(gt=0)
     distance_km: float
+    maps_url: str = Field(description="Google Maps driving directions from donor to receiver")
 
 
 class StockUpdate(BaseModel):

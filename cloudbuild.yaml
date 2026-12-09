@@ -1,0 +1,37 @@
+# Google Cloud Build: test, build the image, and deploy to Cloud Run.
+#   gcloud builds submit --config cloudbuild.yaml
+# The Gemini key comes from Secret Manager (secret "gemini-api-key").
+substitutions:
+  _SERVICE: medstock-sentinel
+  _REGION: asia-south1
+  _REPO: medstock
+
+steps:
+  - id: test
+    name: python:3.12-slim
+    entrypoint: sh
+    args: ["-c", "pip install -q -r requirements-dev.txt && ruff check . && mypy && pytest --cov"]
+
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    args: ["build", "-t", "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID", "."]
+
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args: ["push", "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID"]
+
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID
+      - --region=${_REGION}
+      - --allow-unauthenticated
+      - --set-env-vars=GEMINI_MODEL=gemini-2.5-flash,GOOGLE_CLOUD_PROJECT=$PROJECT_ID
+      - --set-secrets=GEMINI_API_KEY=gemini-api-key:latest
+
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID

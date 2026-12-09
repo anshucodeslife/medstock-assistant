@@ -27,7 +27,7 @@ class UnknownEntityError(KeyError):
 
 def _synthetic_history(seed: str, base: float, trend: float, days: int) -> list[int]:
     """Deterministic, noisy daily usage with a linear trend."""
-    rng = random.Random(seed)
+    rng = random.Random(seed)  # noqa: S311 - demo data only, not security-sensitive
     span = max(days - 1, 1)
     return [max(0, round(base * (1 + trend * i / span) * rng.uniform(0.75, 1.25))) for i in range(days)]
 
@@ -87,9 +87,7 @@ class InventoryStore:
         if facility_id is not None:
             self.require_facility(facility_id)
         _, transfers = self._snapshot(today)
-        return [
-            t for t in transfers if facility_id is None or facility_id in (t.from_facility_id, t.to_facility_id)
-        ]
+        return [t for t in transfers if facility_id is None or facility_id in (t.from_facility_id, t.to_facility_id)]
 
     # ----------------------------------------------------------------- writes
     def record(self, facility_id: str, update: StockUpdate) -> StockItem:

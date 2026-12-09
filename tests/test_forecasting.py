@@ -13,8 +13,13 @@ NON_ESSENTIAL = Medicine(id="m2", name="Cetirizine 10 mg", unit="tablet", essent
 
 def item(stock, usage, lead=10, on_order=0, expiry=None):
     return StockItem(
-        facility_id="f1", medicine_id="m1", stock=stock, on_order=on_order,
-        lead_time_days=lead, expiry_days=expiry, daily_usage=usage,
+        facility_id="f1",
+        medicine_id="m1",
+        stock=stock,
+        on_order=on_order,
+        lead_time_days=lead,
+        expiry_days=expiry,
+        daily_usage=usage,
     )
 
 
@@ -32,7 +37,12 @@ class TestEwma:
 class TestTrend:
     @pytest.mark.parametrize(
         "usage,expected",
-        [([10] * 28, "stable"), ([10] * 21 + [20] * 7, "rising"), ([20] * 21 + [5] * 7, "falling"), ([5] * 5, "stable")],
+        [
+            ([10] * 28, "stable"),
+            ([10] * 21 + [20] * 7, "rising"),
+            ([20] * 21 + [5] * 7, "falling"),
+            ([5] * 5, "stable"),
+        ],
     )
     def test_labels(self, usage, expected):
         assert demand_trend(usage) == expected

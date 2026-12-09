@@ -7,12 +7,14 @@ from datetime import date
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Path as PathParam, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Path as PathParam
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__, assistant
 from app.config import Settings, get_settings
+from app.logging_config import configure_logging
 from app.models import (
     ID_PATTERN,
     AssistantRequest,
@@ -24,10 +26,16 @@ from app.models import (
     StockUpdate,
     Transfer,
 )
-from app.security import RateLimiter, RateLimitMiddleware, SecurityHeadersMiddleware
+from app.security import (
+    BodySizeLimitMiddleware,
+    RateLimiter,
+    RateLimitMiddleware,
+    RequestContextMiddleware,
+    SecurityHeadersMiddleware,
+)
 from app.store import InventoryStore, UnknownEntityError
 
-logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+logger = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -37,7 +45,8 @@ FacilityPath = Annotated[str, PathParam(pattern=ID_PATTERN)]
 
 def get_store(request: Request) -> InventoryStore:
     """The inventory store attached to this app instance."""
-    return request.app.state.store
+    store: InventoryStore = request.app.state.store
+    return store
 
 
 def get_today() -> date:
@@ -50,6 +59,7 @@ TodayDep = Annotated[date, Depends(get_today)]
 
 
 def create_app(store: InventoryStore | None = None, settings: Settings | None = None) -> FastAPI:
+    """Build the app. Tests pass their own store and settings."""
     settings = settings or get_settings()
     store = store or InventoryStore(review_period=settings.review_period_days)
 
@@ -58,8 +68,11 @@ def create_app(store: InventoryStore | None = None, settings: Settings | None = 
         version=__version__,
         description="Predicts essential-medicine stockouts and recommends orders and transfers.",
     )
+    # Starlette runs the last-added middleware first: context -> headers -> size -> rate limit.
     app.add_middleware(RateLimitMiddleware, limiter=RateLimiter(settings.rate_limit_per_minute))
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_body_bytes)
     app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(RequestContextMiddleware)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     app.state.store = store
@@ -113,4 +126,5 @@ def create_app(store: InventoryStore | None = None, settings: Settings | None = 
     return app
 
 
+configure_logging(project_id=get_settings().google_cloud_project)
 app = create_app()

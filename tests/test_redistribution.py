@@ -14,8 +14,15 @@ FACS = {f.id: f for f in (NEAR, FAR, NEEDY, REMOTE)}
 
 
 def fc(fac, stock, use=10, lead=10):
-    item = StockItem(facility_id=fac.id, medicine_id=MED.id, stock=stock, on_order=0,
-                     lead_time_days=lead, expiry_days=None, daily_usage=[use] * 28)
+    item = StockItem(
+        facility_id=fac.id,
+        medicine_id=MED.id,
+        stock=stock,
+        on_order=0,
+        lead_time_days=lead,
+        expiry_days=None,
+        daily_usage=[use] * 28,
+    )
     return forecast_item(item, MED, fac, TODAY, 14)
 
 
