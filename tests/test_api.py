@@ -185,3 +185,8 @@ def test_get_today_is_a_date():
     from app.main import get_today
 
     assert isinstance(get_today(), date)
+
+
+def test_head_requests_supported_for_link_checkers(client):
+    assert client.head("/").status_code == 200
+    assert client.head("/healthz").status_code == 200

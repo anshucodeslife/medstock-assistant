@@ -118,8 +118,11 @@ async def generate(system_instruction: str, prompt: str, settings: Settings) -> 
             data = resp.json()
         parts = data["candidates"][0]["content"]["parts"]
         text = "".join(p.get("text", "") for p in parts).strip()
+    except httpx.HTTPStatusError as exc:
+        # Log only the status code: never the key, prompt or response body.
+        logger.warning("Gemini unavailable, using rule-based reply (HTTP %s)", exc.response.status_code)
+        return None
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
-        # Log only the exception type: never the key, prompt or response body.
         logger.warning("Gemini unavailable, using rule-based reply (%s)", type(exc).__name__)
         return None
 

@@ -7,6 +7,7 @@ const els = {
   role: $("#role"),
   facility: $("#facility"),
   summary: $("#summary"),
+  summaryText: $("#summary-text"),
   tbody: $("#risk-table tbody"),
   transfers: $("#transfers"),
   log: $("#chat-log"),
@@ -54,7 +55,7 @@ function renderFacilityOptions() {
   for (const f of facilities) els.facility.append(el("option", { value: f.id }, f.name));
   const values = Array.from(els.facility.options, (o) => o.value);
   els.facility.value = values.includes(previous) ? previous : values[0];
-  els.stockForm.closest("details").hidden = !els.facility.value;
+  els.stockForm.closest(".panel").hidden = !els.facility.value;
 }
 
 function riskBadge(risk) {
@@ -66,9 +67,23 @@ function expiryText(f) {
   return f.days_to_expiry === 0 ? "Expired" : `${f.days_to_expiry} d`;
 }
 
-function daysText(f) {
-  if (f.days_to_stockout === null) return "–";
-  return f.days_to_stockout === 0 ? "0 (out)" : f.days_to_stockout.toFixed(0);
+function coverCell(f) {
+  const td = el("td", { className: "cover" });
+  let text;
+  if (f.days_to_stockout === null) text = "No recent use";
+  else if (f.days_to_stockout === 0) text = "Out of stock";
+  else text = `${f.days_to_stockout.toFixed(0)} days left`;
+  td.append(el("span", { className: "cover-text" }, text));
+  td.append(el("span", { className: "cover-sub" }, `Resupply: ${f.lead_time_days} days`));
+  // Visual only (the text above carries the meaning): cover relative to twice the lead time.
+  const bar = el("span", { className: "cover-bar" });
+  bar.setAttribute("aria-hidden", "true");
+  const fill = el("span", { className: `cover-fill risk-${f.risk}` });
+  const ratio = f.days_to_stockout === null ? 1 : Math.min(1, f.days_to_stockout / (2 * f.lead_time_days));
+  fill.style.width = `${Math.max(3, Math.round(ratio * 100))}%`;
+  bar.append(fill);
+  td.append(bar);
+  return td;
 }
 
 async function refreshDashboard() {
@@ -79,7 +94,7 @@ async function refreshDashboard() {
       api(`/api/forecast${qs}`),
       api(`/api/redistribution${qs}`),
     ]);
-    renderSummary(forecasts);
+    renderSummary(forecasts, transfers);
     renderTable(forecasts);
     renderTransfers(transfers);
   } catch (err) {
@@ -87,28 +102,51 @@ async function refreshDashboard() {
   }
 }
 
-function renderSummary(forecasts) {
+function kpi(label, value, note, className) {
+  const card = el("div", { className: `kpi ${className}` });
+  card.append(el("p", { className: "kpi-label" }, label), el("p", { className: "kpi-value" }, value), el("p", { className: "kpi-note" }, note));
+  return card;
+}
+
+function renderSummary(forecasts, transfers) {
   const counts = { critical: 0, high: 0, medium: 0, ok: 0 };
-  for (const f of forecasts) counts[f.risk] += 1;
+  let atExpiry = 0;
+  for (const f of forecasts) {
+    counts[f.risk] += 1;
+    atExpiry += f.expiring_waste;
+  }
+  const saved = transfers.reduce((sum, t) => sum + t.prevents_waste, 0);
   els.summary.replaceChildren(
-    ...Object.entries(counts).map(([risk, n]) => el("span", { className: `stat risk-${risk}` }, `${n} ${risk}`)),
+    kpi("Critical", String(counts.critical), "Runs out before resupply", "risk-critical"),
+    kpi("High", String(counts.high), "Below reorder point", "risk-high"),
+    kpi("Medium", String(counts.medium), "Order this cycle", "risk-medium"),
+    kpi("OK", String(counts.ok), "Enough cover", "risk-ok"),
+    kpi("Transfers", String(transfers.length), saved ? `${saved.toLocaleString()} units saved from expiry` : "Proposed today", "kpi-accent"),
+    kpi("Expiry risk", atExpiry.toLocaleString(), "Units may expire unused", "kpi-accent"),
   );
+  els.summaryText.textContent =
+    `${counts.critical} critical, ${counts.high} high, ${counts.medium} medium and ${counts.ok} OK items. ` +
+    `${transfers.length} transfer proposals. ${atExpiry} units at risk of expiry.`;
 }
 
 function renderTable(forecasts) {
+  const showFacility = !els.facility.value;
   const rows = forecasts.map((f) => {
     const tr = el("tr");
     const name = el("td");
-    name.append(el("strong", {}, f.medicine_name), el("br"), el("small", {}, f.reason));
-    if (f.expiry_action) name.append(el("br"), el("small", { className: "expiry-note" }, `Expiry: ${f.expiry_action}`));
+    name.append(el("span", { className: "med-name" }, f.medicine_name));
+    if (showFacility) name.append(el("span", { className: "med-facility" }, f.facility_name));
+    // The stock-cover column already shows days left, so drop that sentence from the reason.
+    const why = f.reason.replace(/^(About \d+ days of stock left; resupply takes \d+ days\.|Out of stock now\.|No recent demand recorded\.)\s*/, "");
+    if (why) name.append(el("span", { className: "med-reason" }, why));
+    if (f.expiry_action) name.append(el("span", { className: "expiry-note" }, `Expiry: ${f.expiry_action}`));
     const risk = el("td");
     risk.append(riskBadge(f.risk));
     tr.append(
       name,
-      el("td", {}, f.facility_name),
       risk,
-      el("td", { className: "num" }, `${f.stock.toLocaleString()}`),
-      el("td", { className: "num" }, daysText(f)),
+      coverCell(f),
+      el("td", { className: "num" }, f.stock.toLocaleString()),
       el("td", { className: "num" }, expiryText(f)),
       el("td", { className: "num" }, f.recommended_order ? f.recommended_order.toLocaleString() : "–"),
     );
@@ -119,29 +157,37 @@ function renderTable(forecasts) {
 
 function renderTransfers(transfers) {
   if (!transfers.length) {
-    els.transfers.replaceChildren(el("li", {}, "No transfers needed right now."));
+    els.transfers.replaceChildren(el("li", { className: "empty" }, "No transfers needed right now."));
     return;
   }
   els.transfers.replaceChildren(
     ...transfers.map((t) => {
-      const li = el("li");
-      li.append(
-        el("strong", {}, `${t.quantity} ${t.unit}s of ${t.medicine_name}: ${t.from_facility_name} → ${t.to_facility_name}`),
-        el("br"),
-        el("small", {}, `${t.distance_km} km, about ${t.travel_minutes} min by road.${t.prevents_waste ? ` Saves ${t.prevents_waste} ${t.unit}s from expiry.` : ""} ${t.reason} `),
-      );
+      const li = el("li", { className: t.prevents_waste ? "transfer transfer-waste" : "transfer" });
+      const top = el("div", { className: "transfer-top" });
+      top.append(el("span", { className: "transfer-qty" }, `${t.quantity.toLocaleString()} ${t.unit}s of ${t.medicine_name}`));
+      const route = el("div", { className: "route" });
+      const arrow = el("span", { className: "route-arrow" }, "→");
+      arrow.setAttribute("aria-hidden", "true");
+      route.append(el("span", {}, t.from_facility_name), arrow, el("span", { className: "visually-hidden" }, " to "), el("span", {}, t.to_facility_name));
+      const tags = el("div", { className: "tags" });
+      tags.append(el("span", { className: "tag" }, `${t.distance_km} km`), el("span", { className: "tag" }, `~${t.travel_minutes} min by road`));
+      if (t.prevents_waste) tags.append(el("span", { className: "tag tag-waste" }, `Saves ${t.prevents_waste.toLocaleString()} from expiry`));
+      li.append(top, route, tags, el("p", { className: "transfer-reason" }, t.reason));
+
+      const actions = el("div", { className: "transfer-actions" });
+      if (els.role.value === "district_officer") {
+        const approve = el("button", { type: "button", className: "btn btn-small btn-approve" }, "Approve transfer");
+        approve.setAttribute("aria-label", `Approve transfer of ${t.quantity} ${t.unit}s of ${t.medicine_name} from ${t.from_facility_name} to ${t.to_facility_name}`);
+        approve.addEventListener("click", () => approveTransfer(t, approve));
+        actions.append(approve);
+      }
       // Only allow Google Maps URLs from the server, opened safely in a new tab.
       if (typeof t.maps_url === "string" && t.maps_url.startsWith("https://www.google.com/maps/")) {
         const link = el("a", { href: t.maps_url, target: "_blank", rel: "noopener noreferrer", className: "maps-link" }, "Route on Google Maps");
         link.append(el("span", { className: "visually-hidden" }, ` from ${t.from_facility_name} to ${t.to_facility_name} (opens in a new tab)`));
-        li.append(link);
+        actions.append(link);
       }
-      if (els.role.value === "district_officer") {
-        const approve = el("button", { type: "button", className: "btn btn-small" }, "Approve transfer");
-        approve.setAttribute("aria-label", `Approve transfer of ${t.quantity} ${t.unit}s of ${t.medicine_name} from ${t.from_facility_name} to ${t.to_facility_name}`);
-        approve.addEventListener("click", () => approveTransfer(t, approve));
-        li.append(el("br"), approve);
-      }
+      li.append(actions);
       return li;
     }),
   );

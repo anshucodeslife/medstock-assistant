@@ -2,6 +2,8 @@
 
 **An AI-powered medicine supply intelligence platform that predicts shortages, finds surplus and soon-to-expire stock, and proposes redistribution between healthcare facilities before medicines run out.**
 
+**Live demo:** https://medstocksentinel.anshusingh.com (free hosting, so the first load after a quiet period can take about 50 seconds). Try it as a *District health officer*: ask "Why shortages?", then approve a transfer proposal and watch both facilities' forecasts update.
+
 Built for the PromptWars challenge *"The Last-Mile Healthcare Crisis: Preventing Essential Medicine Stockouts Before They Happen."*
 
 ---
@@ -154,7 +156,11 @@ uvicorn app.main:app --reload      # open http://127.0.0.1:8000
 ```
 Optional: set `GEMINI_API_KEY` (see [.env.example](.env.example)) to turn on Gemini-generated answers.
 
-## Deploy to Google Cloud Run
+## Deploy
+
+The live demo runs the same Docker image on Render's free tier. The image is built for Google Cloud Run, the intended production target.
+
+### Google Cloud Run
 
 With Cloud Build (tests, image in Artifact Registry, deploy):
 

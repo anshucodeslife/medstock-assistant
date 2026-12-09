@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="MedStock Sentinel predicts essential-medicine stockouts and recommends orders and transfers between facilities.">
+  <meta name="description" content="MedStock Sentinel predicts essential-medicine stockouts, flags expiring stock and proposes transfers between healthcare facilities.">
+  <meta name="theme-color" content="#0b3d91">
   <title>MedStock Sentinel</title>
   <link rel="stylesheet" href="/static/styles.css">
   <script src="/static/app.js" defer></script>
@@ -13,9 +14,17 @@
 
   <header class="site-header">
     <div class="wrap header-inner">
-      <div>
-        <h1>MedStock Sentinel</h1>
-        <p class="tagline">Spot essential-medicine stockouts before they happen.</p>
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+          <rect x="2" y="2" width="44" height="44" rx="12" fill="#ffffff" fill-opacity="0.16"/>
+          <path d="M20 12h8v8h8v8h-8v8h-8v-8h-8v-8h8z" fill="#ffffff"/>
+          <circle cx="36" cy="36" r="7" fill="#22c55e" stroke="#0b3d91" stroke-width="2.5"/>
+          <path d="M33 36l2 2 4-4" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <div>
+          <h1>MedStock Sentinel</h1>
+          <p class="tagline">Medicine supply intelligence: predict shortages, prevent waste, move stock where it is needed.</p>
+        </div>
       </div>
       <form id="context-form" class="context" aria-label="Your role and facility">
         <div class="field">
@@ -34,78 +43,105 @@
     </div>
   </header>
 
-  <main id="main" class="wrap layout" tabindex="-1">
-    <section class="panel" aria-labelledby="summary-heading">
-      <h2 id="summary-heading">Stock risk overview</h2>
-      <div id="summary" class="summary" role="status" aria-live="polite"></div>
-
-      <div class="table-wrap">
-        <table id="risk-table">
-          <caption class="visually-hidden">Medicines ranked by stockout risk for the selected scope</caption>
-          <thead>
-            <tr>
-              <th scope="col">Medicine</th>
-              <th scope="col">Facility</th>
-              <th scope="col">Risk</th>
-              <th scope="col" class="num">In stock</th>
-              <th scope="col" class="num">Days left</th>
-              <th scope="col" class="num">Expires in</th>
-              <th scope="col" class="num">Order qty</th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-      </div>
-
-      <h3 id="transfers-heading">Transfer proposals</h3>
-      <p class="hint" id="transfers-hint">Proposals move spare or soon-to-expire stock to facilities facing a shortage. A district health officer approves them.</p>
-      <ul id="transfers" class="transfers" aria-labelledby="transfers-heading" aria-describedby="transfers-hint"></ul>
-      <p id="transfer-status" class="form-status" role="status" aria-live="polite"></p>
+  <main id="main" class="wrap" tabindex="-1">
+    <section class="kpis" aria-labelledby="kpi-heading">
+      <h2 id="kpi-heading" class="visually-hidden">Key figures</h2>
+      <div id="summary" class="kpi-grid"></div>
+      <p id="summary-text" class="visually-hidden" role="status" aria-live="polite"></p>
     </section>
 
-    <section class="panel" aria-labelledby="assistant-heading">
-      <h2 id="assistant-heading">Ask the assistant</h2>
-      <div class="quick" role="group" aria-label="Suggested questions">
-        <button type="button" class="chip" data-q="Which medicines will run out soon?">What runs out soon?</button>
-        <button type="button" class="chip" data-q="How much should I order?">How much to order?</button>
-        <button type="button" class="chip" data-q="Can a nearby facility share stock?">Nearby transfers</button>
-        <button type="button" class="chip" data-q="What stock is about to expire?">Expiring stock</button>
-        <button type="button" class="chip" data-q="Why might we run short, and what should we do?">Why shortages?</button>
+    <div class="layout">
+      <div class="col-main">
+        <section class="panel" aria-labelledby="summary-heading">
+          <div class="panel-head">
+            <div>
+              <h2 id="summary-heading">Stock risk</h2>
+              <p class="panel-sub">Ranked by urgency. Days left counts only stock that will be used before it expires.</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table id="risk-table">
+              <caption class="visually-hidden">Medicines ranked by stockout risk for the selected scope</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Medicine</th>
+                  <th scope="col">Risk</th>
+                  <th scope="col">Stock cover</th>
+                  <th scope="col" class="num">In stock</th>
+                  <th scope="col" class="num">Expires in</th>
+                  <th scope="col" class="num">Order qty</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="transfers-heading">
+          <div class="panel-head">
+            <div>
+              <h2 id="transfers-heading">Transfer proposals</h2>
+              <p class="panel-sub" id="transfers-hint">Spare or soon-to-expire stock matched to facilities facing a shortage. A district health officer approves each transfer.</p>
+            </div>
+          </div>
+          <ul id="transfers" class="transfers" aria-labelledby="transfers-heading" aria-describedby="transfers-hint"></ul>
+          <p id="transfer-status" class="form-status" role="status" aria-live="polite"></p>
+        </section>
       </div>
 
-      <div id="chat-log" class="chat-log" role="log" aria-live="polite" aria-label="Conversation"></div>
+      <aside class="col-side" aria-label="Assistant and stock register">
+        <section class="panel panel-chat" aria-labelledby="assistant-heading">
+          <div class="panel-head">
+            <div>
+              <h2 id="assistant-heading">Ask the assistant</h2>
+              <p class="panel-sub">Answers come from live stock data, explained by Gemini.</p>
+            </div>
+          </div>
+          <div class="quick" role="group" aria-label="Suggested questions">
+            <button type="button" class="chip" data-q="Which medicines will run out soon?">What runs out soon?</button>
+            <button type="button" class="chip" data-q="How much should I order?">How much to order?</button>
+            <button type="button" class="chip" data-q="Can a nearby facility share stock?">Nearby transfers</button>
+            <button type="button" class="chip" data-q="What stock is about to expire?">Expiring stock</button>
+            <button type="button" class="chip" data-q="Why might we run short, and what should we do?">Why shortages?</button>
+          </div>
 
-      <form id="chat-form" class="chat-form">
-        <label for="chat-input" class="visually-hidden">Your question</label>
-        <input id="chat-input" name="message" type="text" maxlength="500" required autocomplete="off"
-               placeholder="e.g. What is the status of insulin?">
-        <button type="submit" class="btn">Ask</button>
-      </form>
+          <div id="chat-log" class="chat-log" role="log" aria-live="polite" aria-label="Conversation"></div>
 
-      <details class="register">
-        <summary>Update today's stock register</summary>
-        <form id="stock-form" class="stock-form">
-          <div class="field">
-            <label for="stock-medicine">Medicine</label>
-            <select id="stock-medicine" name="medicine_id" required></select>
-          </div>
-          <div class="field">
-            <label for="stock-consumed">Issued today</label>
-            <input id="stock-consumed" name="consumed" type="number" min="0" max="1000000" value="0" inputmode="numeric">
-          </div>
-          <div class="field">
-            <label for="stock-received">Received today</label>
-            <input id="stock-received" name="received" type="number" min="0" max="1000000" value="0" inputmode="numeric">
-          </div>
-          <button type="submit" class="btn">Save entry</button>
-          <p id="stock-status" class="form-status" role="status" aria-live="polite"></p>
-        </form>
-      </details>
-    </section>
+          <form id="chat-form" class="chat-form">
+            <label for="chat-input" class="visually-hidden">Your question</label>
+            <input id="chat-input" name="message" type="text" maxlength="500" required autocomplete="off"
+                   placeholder="e.g. What is the status of insulin?">
+            <button type="submit" class="btn">Ask</button>
+          </form>
+        </section>
+
+        <section class="panel">
+          <details class="register">
+            <summary>Update today's stock register</summary>
+            <form id="stock-form" class="stock-form">
+              <div class="field">
+                <label for="stock-medicine">Medicine</label>
+                <select id="stock-medicine" name="medicine_id" required></select>
+              </div>
+              <div class="field">
+                <label for="stock-consumed">Issued today</label>
+                <input id="stock-consumed" name="consumed" type="number" min="0" max="1000000" value="0" inputmode="numeric">
+              </div>
+              <div class="field">
+                <label for="stock-received">Received today</label>
+                <input id="stock-received" name="received" type="number" min="0" max="1000000" value="0" inputmode="numeric">
+              </div>
+              <button type="submit" class="btn">Save entry</button>
+              <p id="stock-status" class="form-status" role="status" aria-live="polite"></p>
+            </form>
+          </details>
+        </section>
+      </aside>
+    </div>
   </main>
 
   <footer class="wrap site-footer">
-    <p>Demo data only. This tool gives supply-chain guidance, not clinical advice.</p>
+    <p>Simulated demo data. MedStock Sentinel gives supply-chain guidance only, never clinical advice.</p>
   </footer>
 </body>
 </html>

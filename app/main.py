@@ -79,11 +79,12 @@ def create_app(store: InventoryStore | None = None, settings: Settings | None = 
 
     app.state.store = store
 
-    @app.get("/", include_in_schema=False)
+    # HEAD is accepted too, so uptime monitors and link checkers see the page as live.
+    @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
     def index() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html")
 
-    @app.get("/healthz", tags=["system"])
+    @app.api_route("/healthz", methods=["GET", "HEAD"], tags=["system"])
     def health() -> dict[str, object]:
         return {"status": "ok", "version": __version__, "ai": settings.gemini_enabled}
 

@@ -104,7 +104,7 @@ class _FakeResponse:
 
     def raise_for_status(self):
         if self.status_code >= 400:
-            raise httpx.HTTPStatusError("err", request=httpx.Request("POST", "http://x"), response=None)
+            raise httpx.HTTPStatusError("err", request=httpx.Request("POST", "http://x"), response=httpx.Response(500))
 
     def json(self):
         return self._payload
