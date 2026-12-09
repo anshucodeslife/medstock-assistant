@@ -15,6 +15,7 @@ const els = {
   stockForm: $("#stock-form"),
   stockMedicine: $("#stock-medicine"),
   stockStatus: $("#stock-status"),
+  transferStatus: $("#transfer-status"),
 };
 
 let facilities = [];
@@ -60,6 +61,11 @@ function riskBadge(risk) {
   return el("span", { className: `badge risk-${risk}` }, risk);
 }
 
+function expiryText(f) {
+  if (f.days_to_expiry === null) return "–";
+  return f.days_to_expiry === 0 ? "Expired" : `${f.days_to_expiry} d`;
+}
+
 function daysText(f) {
   if (f.days_to_stockout === null) return "–";
   return f.days_to_stockout === 0 ? "0 (out)" : f.days_to_stockout.toFixed(0);
@@ -94,6 +100,7 @@ function renderTable(forecasts) {
     const tr = el("tr");
     const name = el("td");
     name.append(el("strong", {}, f.medicine_name), el("br"), el("small", {}, f.reason));
+    if (f.expiry_action) name.append(el("br"), el("small", { className: "expiry-note" }, `Expiry: ${f.expiry_action}`));
     const risk = el("td");
     risk.append(riskBadge(f.risk));
     tr.append(
@@ -102,6 +109,7 @@ function renderTable(forecasts) {
       risk,
       el("td", { className: "num" }, `${f.stock.toLocaleString()}`),
       el("td", { className: "num" }, daysText(f)),
+      el("td", { className: "num" }, expiryText(f)),
       el("td", { className: "num" }, f.recommended_order ? f.recommended_order.toLocaleString() : "–"),
     );
     return tr;
@@ -116,16 +124,42 @@ function renderTransfers(transfers) {
   }
   els.transfers.replaceChildren(
     ...transfers.map((t) => {
-      const li = el("li", {}, `${t.quantity} ${t.unit}s of ${t.medicine_name}: ${t.from_facility_name} → ${t.to_facility_name} (${t.distance_km} km). `);
+      const li = el("li");
+      li.append(
+        el("strong", {}, `${t.quantity} ${t.unit}s of ${t.medicine_name}: ${t.from_facility_name} → ${t.to_facility_name}`),
+        el("br"),
+        el("small", {}, `${t.distance_km} km, about ${t.travel_minutes} min by road.${t.prevents_waste ? ` Saves ${t.prevents_waste} ${t.unit}s from expiry.` : ""} ${t.reason} `),
+      );
       // Only allow Google Maps URLs from the server, opened safely in a new tab.
       if (typeof t.maps_url === "string" && t.maps_url.startsWith("https://www.google.com/maps/")) {
         const link = el("a", { href: t.maps_url, target: "_blank", rel: "noopener noreferrer", className: "maps-link" }, "Route on Google Maps");
         link.append(el("span", { className: "visually-hidden" }, ` from ${t.from_facility_name} to ${t.to_facility_name} (opens in a new tab)`));
         li.append(link);
       }
+      if (els.role.value === "district_officer") {
+        const approve = el("button", { type: "button", className: "btn btn-small" }, "Approve transfer");
+        approve.setAttribute("aria-label", `Approve transfer of ${t.quantity} ${t.unit}s of ${t.medicine_name} from ${t.from_facility_name} to ${t.to_facility_name}`);
+        approve.addEventListener("click", () => approveTransfer(t, approve));
+        li.append(el("br"), approve);
+      }
       return li;
     }),
   );
+}
+
+async function approveTransfer(t, button) {
+  button.disabled = true;
+  try {
+    const record = await api("/api/transfers/approve", {
+      method: "POST",
+      body: JSON.stringify({ transfer_id: t.id, role: els.role.value, approved_by: "District health officer" }),
+    });
+    els.transferStatus.textContent = `Approved: ${record.quantity} ${record.unit}s of ${record.medicine_name} from ${record.from_facility_name} to ${record.to_facility_name}. Stock and forecasts updated.`;
+    await refreshDashboard();
+  } catch (err) {
+    els.transferStatus.textContent = `Not approved: ${err.message}`;
+    button.disabled = false;
+  }
 }
 
 function addMessage(text, kind, meta) {

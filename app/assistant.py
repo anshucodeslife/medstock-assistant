@@ -2,7 +2,7 @@
 
 Pipeline
 --------
-1. Detect intent (overview, a medicine's status, reorder, transfers, expiry, help).
+1. Detect intent (overview, explain why, a medicine's status, reorder, transfers, expiry, help).
 2. Scope the data by the user's role and facility:
    * ``district_officer``: every facility (or one, if selected), with transfers.
    * ``pharmacist``: their own facility, with order quantities and transfers in or out.
@@ -27,9 +27,10 @@ MAX_ITEMS = 6
 
 INTENT_KEYWORDS: dict[str, tuple[str, ...]] = {
     "help": ("help", "what can you", "how do i use", "hello", "hi ", "namaste"),
+    "explain": ("why", "explain", "reason", "cause", "affected"),
     "redistribution": ("transfer", "redistribut", "move", "share", "surplus", "borrow", "nearby", "spare"),
     "expiry": ("expir", "waste", "shelf life", "fefo"),
-    "reorder": ("reorder", "order", "procure", "indent", "restock", "how much", "buy", "requisition"),
+    "reorder": ("reorder", "order", "procure", "purchase", "indent", "restock", "how much", "buy", "requisition"),
     "overview": ("risk", "stockout", "stock out", "run out", "shortage", "critical", "status", "summary", "low"),
 }
 
@@ -96,10 +97,24 @@ def _where(f: Forecast, ctx: Context) -> str:
 
 
 def _transfer_line(t: Transfer) -> str:
-    return (
+    line = (
         f"- Move {t.quantity} {t.unit}s of {t.medicine_name} from {t.from_facility_name} "
-        f"to {t.to_facility_name} ({t.distance_km} km)."
+        f"to {t.to_facility_name} ({t.distance_km} km, about {t.travel_minutes} min by road)."
     )
+    if t.prevents_waste:
+        line += f" This also saves {t.prevents_waste} {t.unit}s from expiring."
+    return line
+
+
+def _best_action(f: Forecast, transfers: list[Transfer]) -> str:
+    """The supply-chain action that most quickly reduces this item's risk."""
+    incoming = [t for t in transfers if t.medicine_id == f.medicine_id and t.to_facility_id == f.facility_id]
+    if incoming:
+        t = incoming[0]
+        return f"Approve the transfer of {t.quantity} {t.unit}s from {t.from_facility_name} (arrives today)"
+    if f.recommended_order:
+        return f"Order {f.recommended_order} {f.unit}s now (delivery takes {f.lead_time_days} days)"
+    return "Monitor daily usage"
 
 
 def build_facts(intent: str, ctx: Context, forecasts: list[Forecast], transfers: list[Transfer]) -> list[str]:
@@ -114,6 +129,7 @@ def build_facts(intent: str, ctx: Context, forecasts: list[Forecast], transfers:
             "- How much should I order?",
             "- Can a nearby facility share stock?",
             "- What is about to expire?",
+            "- Why might we run short?",
             "- What is the status of insulin?",
         ]
 
@@ -125,14 +141,33 @@ def build_facts(intent: str, ctx: Context, forecasts: list[Forecast], transfers:
         return lines
 
     if intent == "expiry":
-        expiring = sorted((f for f in forecasts if f.expiring_waste > 0), key=lambda f: -f.expiring_waste)
+        expiring = sorted(
+            (f for f in forecasts if f.expiry_action),
+            key=lambda f: (-f.expiring_waste, f.days_to_expiry if f.days_to_expiry is not None else 10**6),
+        )
         if not expiring:
             return [f"No stock at {ctx.facility_label} is expected to expire before use."]
-        lines.append("Stock likely to expire before it is used (issue it first, or transfer it):")
+        lines.append(f"Expiry risks at {ctx.facility_label}:")
         lines += [
-            f"- {f.medicine_name}{_where(f, ctx)}: about {f.expiring_waste} {f.unit}s at risk of expiry."
+            f"- {f.medicine_name}{_where(f, ctx)}: expires in {f.days_to_expiry} days. {f.expiry_action}"
             for f in expiring[:MAX_ITEMS]
         ]
+        rescue = [t for t in transfers if t.prevents_waste]
+        if rescue:
+            lines.append("Transfers that use up expiring stock:")
+            lines += [_transfer_line(t) for t in rescue[:MAX_ITEMS]]
+        return lines
+
+    if intent == "explain":
+        if not at_risk:
+            return [f"Nothing at {ctx.facility_label} is at critical or high risk, so no action is needed now."]
+        lines.append(f"Why these shortages may happen at {ctx.facility_label}, and what to do:")
+        for f in at_risk[:MAX_ITEMS]:
+            lines.append(
+                f"- {f.medicine_name}{_where(f, ctx)} ({f.risk.value.upper()}): uses about "
+                f"{f.avg_daily_demand:.1f} {f.unit}s a day, {f.usable_stock} usable in stock. "
+                f"{f.reason} Best action: {_best_action(f, transfers)}."
+            )
         return lines
 
     if intent == "reorder":
@@ -142,7 +177,7 @@ def build_facts(intent: str, ctx: Context, forecasts: list[Forecast], transfers:
         lines.append(f"Recommended orders for {ctx.facility_label}, most urgent first:")
         lines += [
             f"- {f.medicine_name}{_where(f, ctx)}: order {f.recommended_order} {f.unit}s "
-            f"[{f.risk.value.upper()}, {_days_text(f)}, delivery takes {f.lead_time_days} days]."
+            f"[{f.risk.value.upper()}, {_days_text(f)}, demand {f.trend}, delivery takes {f.lead_time_days} days]."
             for f in to_order[:MAX_ITEMS]
         ]
         return lines
@@ -177,7 +212,7 @@ def build_facts(intent: str, ctx: Context, forecasts: list[Forecast], transfers:
 def _role_footer(role: Role, intent: str, forecasts: list[Forecast]) -> str | None:
     if role == "health_worker" and any(f.risk is RiskLevel.CRITICAL for f in forecasts):
         return "Please tell your facility pharmacist or medical officer about the critical items today."
-    if role == "district_officer" and intent in ("overview", "redistribution"):
+    if role == "district_officer" and intent in ("overview", "redistribution", "explain"):
         return "Approve transfers first; they arrive faster than new supplies."
     return None
 

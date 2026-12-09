@@ -25,6 +25,8 @@ from app.models import (
     StockItem,
     StockUpdate,
     Transfer,
+    TransferApproval,
+    TransferRecord,
 )
 from app.security import (
     BodySizeLimitMiddleware,
@@ -33,7 +35,7 @@ from app.security import (
     RequestContextMiddleware,
     SecurityHeadersMiddleware,
 )
-from app.store import InventoryStore, UnknownEntityError
+from app.store import InventoryStore, TransferRejectedError, UnknownEntityError
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +108,26 @@ def create_app(store: InventoryStore | None = None, settings: Settings | None = 
             return s.transfers(today, facility_id)
         except UnknownEntityError as exc:
             raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc
+
+    @app.post("/api/transfers/approve", response_model=TransferRecord, tags=["insights"])
+    def approve_transfer(approval: TransferApproval, s: StoreDep, today: TodayDep) -> TransferRecord:
+        # Demo authorisation by role. In production the officer would sign in
+        # (e.g. Google Identity Platform) and the role would come from the token.
+        if approval.role != "district_officer":
+            raise HTTPException(status_code=403, detail="Only a district health officer can approve transfers.")
+        try:
+            record = s.approve_transfer(approval.transfer_id, approval.quantity, approval.approved_by, today)
+        except TransferRejectedError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        logger.info(
+            "Transfer approved",
+            extra={"transfer_id": record.transfer_id, "quantity": record.quantity},
+        )
+        return record
+
+    @app.get("/api/transfers/approved", response_model=list[TransferRecord], tags=["insights"])
+    def approved_transfers(s: StoreDep) -> list[TransferRecord]:
+        return s.approved_transfers()
 
     @app.post("/api/facilities/{facility_id}/stock", response_model=StockItem, tags=["data"])
     def record_stock(facility_id: FacilityPath, update: StockUpdate, s: StoreDep) -> StockItem:

@@ -49,6 +49,7 @@
               <th scope="col">Risk</th>
               <th scope="col" class="num">In stock</th>
               <th scope="col" class="num">Days left</th>
+              <th scope="col" class="num">Expires in</th>
               <th scope="col" class="num">Order qty</th>
             </tr>
           </thead>
@@ -56,8 +57,10 @@
         </table>
       </div>
 
-      <h3 id="transfers-heading">Suggested transfers</h3>
-      <ul id="transfers" class="transfers" aria-labelledby="transfers-heading"></ul>
+      <h3 id="transfers-heading">Transfer proposals</h3>
+      <p class="hint" id="transfers-hint">Proposals move spare or soon-to-expire stock to facilities facing a shortage. A district health officer approves them.</p>
+      <ul id="transfers" class="transfers" aria-labelledby="transfers-heading" aria-describedby="transfers-hint"></ul>
+      <p id="transfer-status" class="form-status" role="status" aria-live="polite"></p>
     </section>
 
     <section class="panel" aria-labelledby="assistant-heading">
@@ -67,6 +70,7 @@
         <button type="button" class="chip" data-q="How much should I order?">How much to order?</button>
         <button type="button" class="chip" data-q="Can a nearby facility share stock?">Nearby transfers</button>
         <button type="button" class="chip" data-q="What stock is about to expire?">Expiring stock</button>
+        <button type="button" class="chip" data-q="Why might we run short, and what should we do?">Why shortages?</button>
       </div>
 
       <div id="chat-log" class="chat-log" role="log" aria-live="polite" aria-label="Conversation"></div>

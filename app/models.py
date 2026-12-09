@@ -77,13 +77,18 @@ class Forecast(BaseModel):
     reorder_point: int
     recommended_order: int
     expiring_waste: int
+    usable_stock: int
+    days_to_expiry: int | None
+    expiry_date: date | None
+    expiry_action: str | None
     risk: RiskLevel
     reason: str
 
 
 class Transfer(BaseModel):
-    """A suggested stock movement between two nearby facilities."""
+    """A transfer proposal between two nearby facilities, for an authorised officer to approve."""
 
+    id: str
     medicine_id: str
     medicine_name: str
     unit: str
@@ -93,6 +98,9 @@ class Transfer(BaseModel):
     to_facility_name: str
     quantity: int = Field(gt=0)
     distance_km: float
+    travel_minutes: int = Field(description="Estimated road travel time")
+    prevents_waste: int = Field(ge=0, description="Units that would otherwise expire unused at the donor")
+    reason: str
     maps_url: str = Field(description="Google Maps driving directions from donor to receiver")
 
 
@@ -102,6 +110,31 @@ class StockUpdate(BaseModel):
     medicine_id: str = Field(pattern=ID_PATTERN)
     consumed: int = Field(default=0, ge=0, le=1_000_000)
     received: int = Field(default=0, ge=0, le=1_000_000)
+
+
+class TransferApproval(BaseModel):
+    """An authorised officer approves a proposed transfer (optionally for fewer units)."""
+
+    transfer_id: str = Field(pattern=r"^[a-z0-9-]{1,40}\.[a-z0-9-]{1,40}\.[a-z0-9-]{1,40}$")
+    quantity: int | None = Field(default=None, gt=0, le=1_000_000)
+    role: Role
+    approved_by: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9 .,'-]+$")
+
+
+class TransferRecord(BaseModel):
+    """Audit-log entry for an approved transfer."""
+
+    transfer_id: str
+    medicine_id: str
+    medicine_name: str
+    unit: str
+    from_facility_id: str
+    from_facility_name: str
+    to_facility_id: str
+    to_facility_name: str
+    quantity: int
+    approved_by: str
+    approved_on: date
 
 
 class AssistantRequest(BaseModel):

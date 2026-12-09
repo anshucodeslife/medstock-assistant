@@ -87,3 +87,6 @@ th { background: #eef2f7; }
 .site-footer { color: var(--muted); font-size: .9rem; padding-bottom: 2rem; }
 
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; } }
+.hint { margin: .25rem 0 .75rem; color: var(--muted, #4a5568); font-size: .95rem; }
+.expiry-note { color: #8a4b00; }
+.btn-small { min-height: 44px; padding: .4rem .9rem; margin-top: .35rem; font-size: .95rem; }

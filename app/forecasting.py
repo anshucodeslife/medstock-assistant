@@ -10,6 +10,9 @@ Method
   98% service level (z = 2.05), others 95% (z = 1.65).
 * Reorder point: ``demand * lead_time + safety_stock``.
 * Order-up-to level: ``demand * (lead_time + review_period) + safety_stock``.
+* Expiry: stock that cannot be consumed before it expires is *not usable*.
+  Days of cover, risk and order quantities are all based on usable stock,
+  so a shelf full of soon-to-expire medicine is not mistaken for safety.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ EWMA_ALPHA = 0.3
 Z_ESSENTIAL = 2.05
 Z_STANDARD = 1.65
 TREND_THRESHOLD = 0.15  # +/-15% change between recent and earlier demand
+EXPIRY_SOON_DAYS = 30
 
 
 def ewma(values: list[int] | list[float], alpha: float = EWMA_ALPHA) -> float:
@@ -95,6 +99,33 @@ def _reason(risk: RiskLevel, days: float | None, lead: int, trend: str, waste: i
     return " ".join(parts)
 
 
+def expiring_waste(stock: int, avg_demand: float, expiry_days: int | None) -> int:
+    """Units that will still be on the shelf when the batch expires."""
+    if expiry_days is None or stock == 0:
+        return 0
+    if expiry_days == 0:
+        return stock
+    if avg_demand <= 0:
+        return 0
+    return max(0, math.floor(stock - avg_demand * expiry_days))
+
+
+def expiry_action(stock: int, waste: int, expiry_days: int | None, unit: str) -> str | None:
+    """Recommended inventory action to avoid wastage, or None if nothing is needed."""
+    if expiry_days is None or stock == 0:
+        return None
+    if expiry_days == 0:
+        return "Expired: remove from use and record as wastage."
+    if waste:
+        return (
+            f"{waste} {unit}s will expire before use: issue this batch first (FEFO), "
+            "transfer the excess to a facility that needs it, and reduce the next order."
+        )
+    if expiry_days <= EXPIRY_SOON_DAYS:
+        return f"Expires within {expiry_days} days: issue this batch first (FEFO)."
+    return None
+
+
 def forecast_item(
     item: StockItem,
     medicine: Medicine,
@@ -109,22 +140,20 @@ def forecast_item(
     z = Z_ESSENTIAL if medicine.essential else Z_STANDARD
     lead = item.lead_time_days
 
+    waste = expiring_waste(item.stock, avg, item.expiry_days)
+    usable = item.stock - waste
+
     safety = math.ceil(z * sigma * math.sqrt(lead)) if avg > 0 else 0
     reorder_point = math.ceil(avg * lead) + safety
     order_up_to = avg * (lead + review_period) + safety
-    recommended = max(0, math.ceil(order_up_to - item.stock - item.on_order)) if avg > 0 else 0
+    recommended = max(0, math.ceil(order_up_to - usable - item.on_order)) if avg > 0 else 0
 
-    days = round(item.stock / avg, 1) if avg > 0 else None
+    days = round(usable / avg, 1) if avg > 0 else None
     stockout_date = today + timedelta(days=math.floor(days)) if days is not None else None
-
-    waste = 0
-    if item.expiry_days is not None and avg > 0:
-        waste = max(0, math.floor(item.stock - avg * item.expiry_days))
-    elif item.expiry_days is not None and avg == 0:
-        waste = item.stock if item.expiry_days == 0 else 0
+    expiry_date = today + timedelta(days=item.expiry_days) if item.expiry_days is not None else None
 
     trend = demand_trend(usage)
-    risk = classify_risk(item.stock, item.on_order, avg, days, lead, reorder_point, review_period)
+    risk = classify_risk(usable, item.on_order, avg, days, lead, reorder_point, review_period)
 
     return Forecast(
         facility_id=facility.id,
@@ -144,6 +173,10 @@ def forecast_item(
         reorder_point=reorder_point,
         recommended_order=recommended,
         expiring_waste=waste,
+        usable_stock=usable,
+        days_to_expiry=item.expiry_days,
+        expiry_date=expiry_date,
+        expiry_action=expiry_action(item.stock, waste, item.expiry_days, medicine.unit),
         risk=risk,
         reason=_reason(risk, days, lead, trend, waste, medicine.unit),
     )

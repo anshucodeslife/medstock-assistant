@@ -1,10 +1,31 @@
 # MedStock Sentinel
 
-**An assistant that warns health facilities before essential medicines run out.**
+**An AI-powered medicine supply intelligence platform that predicts shortages, finds surplus and soon-to-expire stock, and proposes redistribution between healthcare facilities before medicines run out.**
 
 Built for the PromptWars challenge *"The Last-Mile Healthcare Crisis: Preventing Essential Medicine Stockouts Before They Happen."*
 
 ---
+
+## Challenge features and where they are built
+
+| Challenge requirement | How MedStock Sentinel delivers it | Code |
+|---|---|---|
+| **1. Predictive stockout intelligence** | EWMA demand from consumption history, trend detection, days of usable stock, predicted stockout **date** and a risk level for every medicine at every facility | [forecasting.py](app/forecasting.py) |
+| **2. Medicine expiry intelligence** | Expiry date per batch; units that will expire before use are excluded from cover; each item gets an action (*issue first (FEFO)*, *transfer the excess*, *reduce the next order*, *remove expired stock*) | [forecasting.py](app/forecasting.py) |
+| **3. Smart resource redistribution** | Matches surplus with predicted shortages, **using soon-to-expire stock first**, never sending more than the receiver can use before expiry, within a 100 km transport limit, with road travel time and a Google Maps route | [redistribution.py](app/redistribution.py) |
+| **4. Intelligent procurement planning** | Order quantity from demand trend, usable stock, pending orders, safety stock and replenishment lead time | [forecasting.py](app/forecasting.py) |
+| **5. AI decision intelligence** | Every risk and proposal carries a plain-language *why*; the assistant explains causes, affected facilities and the best action, phrased by Gemini for each role | [assistant.py](app/assistant.py) |
+| **Transfer proposal for authorised personnel** | Proposals are approved by a district health officer only; stock constraints are re-checked against live stock at approval, then stock moves and an audit log entry is written | [store.py](app/store.py), `POST /api/transfers/approve` |
+
+### The challenge's example, in this app
+
+The challenge describes Facility A about to run out of Medicine X while Facility B holds stock that will expire unused. The demo data contains the same situation:
+
+- **Kalyani Sub-Centre** has about 6 days of Amoxicillin left, and a new order takes 14 days. Risk: **critical**.
+- **Devgarh CHC** holds 4,000 capsules that expire in 25 days, but it will only use about 1,900 of them. About 2,100 would be wasted.
+- **Sonpur PHC**, about the same distance away, also has spare Amoxicillin, but its stock is not expiring.
+
+MedStock Sentinel proposes moving Amoxicillin from **Devgarh**, not Sonpur, because that stock would otherwise be thrown away. It checks that Kalyani can use the units before they expire and that Devgarh keeps its own safe stock, and estimates the road travel time. The district officer clicks **Approve transfer**, the stock moves, and both facilities' forecasts update immediately. Metformin from Sonpur PHC to Kalyani is a second example of the same rule.
 
 ## Chosen vertical
 
@@ -37,7 +58,8 @@ Stock register ──► Forecasting ──► Risk classification ──► Rec
 - **Safety stock**: `z × σ × √lead_time`. Essential medicines use a 98% service level (z = 2.05), others 95% (z = 1.65).
 - **Reorder point**: `demand × lead_time + safety_stock`.
 - **Recommended order** (periodic review): `demand × (lead_time + review_period) + safety_stock − stock − on_order`.
-- **Expiry risk**: stock that cannot be used before it expires (`stock − demand × days_to_expiry`).
+- **Expiry risk**: stock that cannot be used before it expires (`stock − demand × days_to_expiry`). It is subtracted to give **usable stock**, which drives days left, risk and the order quantity, so a shelf of soon-to-expire medicine is not mistaken for safety.
+- **Expiry action**: expired → remove and record wastage; will expire before use → issue first (FEFO), transfer the excess, reduce the next order; expires within 30 days → issue first.
 
 ### 2. Risk classification
 | Risk | Rule |
@@ -52,12 +74,15 @@ Items are ranked by risk, then essential medicines first, then fewest days left.
 ### 3. Redistribution between facilities ([app/redistribution.py](app/redistribution.py))
 A new order takes the full lead time; a transfer from a nearby facility arrives the same day. For each medicine:
 - **Receivers**: critical or high-risk facilities. They need enough to bridge until resupply arrives.
-- **Donors**: facilities with OK risk, giving only what is **above their own order-up-to level**, so a donor never puts itself at risk.
-- Greedy matching, most urgent receiver first and **nearest donor first** (haversine distance, maximum 100 km).
+- **Donors** can give units that **would expire before they could use them**, plus (if their own risk is OK) usable stock **above their own order-up-to level**. A donor never puts itself at risk.
+- **Expiry constraint**: donors with expiring stock are used first, and a receiver never gets more than it can consume before that batch expires.
+- **Transport constraint**: donors must be within 100 km (haversine distance); nearer donors are preferred, and road travel time is estimated (road factor 1.3, 35 km/h average).
+- Greedy matching, most urgent receiver first. Each proposal has an id, a plain-language reason and the number of units it saves from expiry.
+- **Approval**: only a district health officer can approve. The plan is recomputed from live stock at approval, so a stale proposal or one asking for too many units is rejected (HTTP 409). The receiver's mixed batch keeps the earlier expiry date.
 - Each transfer carries a **Google Maps driving-directions link** from donor to receiver, so the driver can leave straight away.
 
 ### 4. The assistant ([app/assistant.py](app/assistant.py))
-1. **Detect intent**: overview, a single medicine's status, reorder, transfers, expiry or help. It also recognises medicine names such as "insulin", "ORS" or "iron".
+1. **Detect intent**: overview, *why* (causes, affected facilities and the best action), a single medicine's status, reorder, transfers, expiry or help. It also recognises medicine names such as "insulin", "ORS" or "iron".
 2. **Apply role and facility context**: data is scoped to what that user is responsible for.
 3. **Build grounded facts**: a deterministic answer from the computed forecasts.
 4. **Rephrase with Gemini** (optional): Gemini receives the facts, the role and the question. Its system instruction requires it to use only those facts, never change numbers and give no clinical advice. The question is wrapped as untrusted input to reduce prompt-injection risk. On any error or timeout, the rule-based answer is returned instead.
@@ -75,7 +100,7 @@ A new order takes the full lead time; a transfer from a nearby facility arrives 
 
 ## How the solution works
 
-- **Web UI** ([static/](static/)): choose your role and facility to see a risk table, suggested transfers, an assistant chat with one-click suggested questions, and a daily stock-register form. Saving a register entry updates the forecast immediately.
+- **Web UI** ([static/](static/)): choose your role and facility to see a risk table with expiry, transfer proposals (with reasons, travel time, a Google Maps route and an **Approve** button for district officers), an assistant chat with one-click suggested questions, and a daily stock-register form. Saving a register entry updates the forecast immediately.
 - **REST API** (interactive docs at `/docs`):
 
 | Method | Path | Purpose |
@@ -84,6 +109,8 @@ A new order takes the full lead time; a transfer from a nearby facility arrives 
 | GET | `/api/forecast?facility_id=` | Ranked forecasts and recommendations |
 | GET | `/api/redistribution?facility_id=` | Suggested transfers |
 | POST | `/api/facilities/{id}/stock` | Record today's issues and receipts |
+| POST | `/api/transfers/approve` | District officer approves a transfer proposal (re-checked, then executed) |
+| GET | `/api/transfers/approved` | Audit log of approved transfers |
 | POST | `/api/assistant` | Ask the assistant (`message`, `role`, `facility_id`) |
 | GET | `/healthz` | Health check |
 
@@ -102,7 +129,7 @@ app/
   models.py          Pydantic models (validation)
   data/sample_inventory.json   Synthetic demo data
 static/              Accessible HTML/CSS/JS frontend (no build step)
-tests/               pytest suite (90 tests, 99% line and branch coverage)
+tests/               pytest suite (108 tests, 99% line and branch coverage)
 .github/workflows/   CI: ruff lint and format, mypy --strict, pytest with coverage gate
 cloudbuild.yaml      Google Cloud Build pipeline to Cloud Run
 ```
@@ -112,7 +139,7 @@ cloudbuild.yaml      Google Cloud Build pipeline to Cloud Run
 - **Code quality**: small modules with one job each, pure functions for the maths, full type hints checked by `mypy --strict`, `ruff` lint and format, and a GitHub Actions CI workflow.
 - **Security**: strict Pydantic validation on every input (ID patterns, length and number limits); request body size limit (413) checked before reading; Content-Security-Policy with no inline scripts; `nosniff`, `X-Frame-Options: DENY`, HSTS and other headers; `Cache-Control: no-store` on API data; per-client rate limiting on POST endpoints that cannot be bypassed by forging `X-Forwarded-For`; the API key comes from Secret Manager or the environment and is never logged; Gemini safety settings; the frontend renders server text with `textContent` only (no XSS) and accepts only Google Maps links; prompt-injection guard; the container runs as a non-root user.
 - **Efficiency**: forecasts and transfers are computed once and cached until the next stock update; identical Gemini prompts are answered from a bounded TTL cache (the prompt contains the stock facts, so a stock update never returns a stale answer); algorithms are O(n) per item and O(n log n) for sorting; the LLM is skipped for help requests; the Docker image is slim with four runtime dependencies.
-- **Testing**: 90 tests at 99% line and branch coverage, with a 95% gate in CI. Unit tests for forecasting maths, risk rules, transfer matching, intent detection, the Gemini client and its cache, and the Cloud Logging formatter, plus API tests covering validation, 404, 411, 413, 422 and 429 errors, forged-header rate limiting, request ids and security headers.
+- **Testing**: 108 tests at 99% line and branch coverage, with a 95% gate in CI. Unit tests for forecasting maths, risk rules, transfer matching, intent detection, the Gemini client and its cache, and the Cloud Logging formatter, expiry-aware redistribution and the approval workflow, plus API tests covering validation, 403, 404, 409, 411, 413, 422 and 429 errors, forged-header rate limiting, request ids and security headers.
 - **Accessibility**: semantic landmarks, a skip link, labelled controls, a table with caption and `scope` attributes, `aria-live` chat and status updates with `aria-busy` while the assistant thinks, risk shown as **text and colour** (not colour alone), map links with screen-reader context and a new-tab warning, WCAG AA contrast, visible focus rings, 44 px touch targets, `prefers-reduced-motion` support and a responsive layout.
 
 ## Run locally
