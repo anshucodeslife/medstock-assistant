@@ -12,6 +12,8 @@ Constraints checked for every proposal
   receiver is never sent more than it can consume before the batch expires.
 * Transport: donors must be within ``max_distance_km``; nearer donors are
   preferred and the road travel time is estimated for the dispatcher.
+* Cold chain: medicines that must stay at 2-8 °C (e.g. insulin) are only moved
+  if the road trip fits within ``COLD_CHAIN_MAX_MINUTES`` in an insulated carrier.
 """
 
 from __future__ import annotations
@@ -27,6 +29,9 @@ EARTH_RADIUS_KM = 6371.0
 DEFAULT_MAX_DISTANCE_KM = 100.0
 ROAD_FACTOR = 1.3  # road distance vs straight line, typical for rural roads
 AVG_ROAD_SPEED_KMH = 35.0
+# Typical validated hold time of an insulated carrier with ice packs, with a safety margin.
+COLD_CHAIN_MAX_MINUTES = 90
+COLD_CHAIN_NOTE = "Keep at 2-8 °C: ship in an insulated carrier with ice packs, and do not freeze."
 
 
 def haversine_km(a: Facility, b: Facility) -> float:
@@ -104,6 +109,8 @@ def _transfer_reason(receiver: Forecast, donor: Forecast, qty: int, saved: int) 
     text = f"{need}. {donor.facility_name} can spare {qty} {receiver.unit}s and keeps its own safe stock."
     if saved:
         text += f" {saved} of these would otherwise expire unused at {donor.facility_name}."
+    if receiver.cold_chain:
+        text += f" Cold-chain medicine: {COLD_CHAIN_NOTE}"
     return text
 
 
@@ -143,6 +150,8 @@ def plan_transfers(
                     break
                 if distance > max_distance_km:
                     continue
+                if receiver.cold_chain and travel_minutes(distance) > COLD_CHAIN_MAX_MINUTES:
+                    continue
                 donor = by_facility[donor_id]
                 qty = min(need, surplus[donor_id])
                 limit = usable_before_expiry(receiver, donor)
@@ -168,6 +177,7 @@ def plan_transfers(
                         distance_km=round(distance, 1),
                         travel_minutes=travel_minutes(distance),
                         prevents_waste=saved,
+                        cold_chain=receiver.cold_chain,
                         reason=_transfer_reason(receiver, donor, qty, saved),
                         maps_url=maps_directions_url(facilities[donor_id], to_fac),
                     )

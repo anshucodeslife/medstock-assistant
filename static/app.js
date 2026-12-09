@@ -135,6 +135,7 @@ function renderTable(forecasts) {
     const tr = el("tr");
     const name = el("td");
     name.append(el("span", { className: "med-name" }, f.medicine_name));
+    if (f.cold_chain) name.append(el("span", { className: "tag tag-cold" }, "Cold chain 2–8 °C"));
     if (showFacility) name.append(el("span", { className: "med-facility" }, f.facility_name));
     // The stock-cover column already shows days left, so drop that sentence from the reason.
     const why = f.reason.replace(/^(About \d+ days of stock left; resupply takes \d+ days\.|Out of stock now\.|No recent demand recorded\.)\s*/, "");
@@ -172,6 +173,7 @@ function renderTransfers(transfers) {
       const tags = el("div", { className: "tags" });
       tags.append(el("span", { className: "tag" }, `${t.distance_km} km`), el("span", { className: "tag" }, `~${t.travel_minutes} min by road`));
       if (t.prevents_waste) tags.append(el("span", { className: "tag tag-waste" }, `Saves ${t.prevents_waste.toLocaleString()} from expiry`));
+      if (t.cold_chain) tags.append(el("span", { className: "tag tag-cold" }, "Cold chain 2–8 °C"));
       li.append(top, route, tags, el("p", { className: "transfer-reason" }, t.reason));
 
       const actions = el("div", { className: "transfer-actions" });

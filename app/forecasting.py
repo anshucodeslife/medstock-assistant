@@ -162,6 +162,7 @@ def forecast_item(
         medicine_name=medicine.name,
         unit=medicine.unit,
         essential=medicine.essential,
+        cold_chain=medicine.cold_chain,
         stock=item.stock,
         on_order=item.on_order,
         lead_time_days=lead,

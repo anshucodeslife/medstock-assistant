@@ -43,6 +43,7 @@ class Medicine(BaseModel):
     name: str
     unit: str
     essential: bool
+    cold_chain: bool = Field(default=False, description="Must be kept at 2-8 °C, including in transport")
 
 
 class StockItem(BaseModel):
@@ -66,6 +67,7 @@ class Forecast(BaseModel):
     medicine_name: str
     unit: str
     essential: bool
+    cold_chain: bool = False
     stock: int
     on_order: int
     lead_time_days: int
@@ -100,6 +102,7 @@ class Transfer(BaseModel):
     distance_km: float
     travel_minutes: int = Field(description="Estimated road travel time")
     prevents_waste: int = Field(ge=0, description="Units that would otherwise expire unused at the donor")
+    cold_chain: bool = Field(default=False, description="Ship at 2-8 °C within the cold-chain time limit")
     reason: str
     maps_url: str = Field(description="Google Maps driving directions from donor to receiver")
 

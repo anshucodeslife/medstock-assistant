@@ -232,3 +232,6 @@ select:hover { border-color: #9db8dc; }
   option:checked { background: #e1ecfa; color: var(--brand-dark); font-weight: 700; }
   option::checkmark { order: 1; margin-left: auto; content: "✓"; color: var(--brand); font-weight: 800; }
 }
+
+.tag-cold { background: #e0f2fe; color: #075985; }
+.med-name + .tag-cold { display: inline-block; margin: .2rem 0 .1rem; }

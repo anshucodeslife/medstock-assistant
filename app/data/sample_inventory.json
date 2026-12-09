@@ -14,7 +14,7 @@
     {"id": "zinc-20", "name": "Zinc 20 mg", "unit": "tablet", "essential": true},
     {"id": "ifa", "name": "Iron-Folic Acid", "unit": "tablet", "essential": true},
     {"id": "metf-500", "name": "Metformin 500 mg", "unit": "tablet", "essential": true},
-    {"id": "insulin-r", "name": "Regular Insulin 10 ml", "unit": "vial", "essential": true},
+    {"id": "insulin-r", "name": "Regular Insulin 10 ml", "unit": "vial", "essential": true, "cold_chain": true},
     {"id": "cetirizine-10", "name": "Cetirizine 10 mg", "unit": "tablet", "essential": false}
   ],
   "stock": {

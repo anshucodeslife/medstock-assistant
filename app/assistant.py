@@ -103,6 +103,8 @@ def _transfer_line(t: Transfer) -> str:
     )
     if t.prevents_waste:
         line += f" This also saves {t.prevents_waste} {t.unit}s from expiring."
+    if t.cold_chain:
+        line += " Cold chain: keep at 2-8 °C in an insulated carrier."
     return line
 
 

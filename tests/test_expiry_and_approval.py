@@ -190,3 +190,40 @@ def test_best_action_variants(store):
 def test_explain_when_nothing_at_risk(store):
     ctx = assistant.Context("district_officer", None, "the district", None)
     assert "no action is needed" in assistant.build_facts("explain", ctx, [], [])[0]
+
+
+# ---------------------------------------------------------------------- cold chain
+COLD = Medicine(id="ins", name="Insulin", unit="vial", essential=True, cold_chain=True)
+
+
+def cold_fc(fac, stock, use=2):
+    item = StockItem(
+        facility_id=fac.id,
+        medicine_id=COLD.id,
+        stock=stock,
+        on_order=0,
+        lead_time_days=10,
+        expiry_days=None,
+        daily_usage=[use] * 28,
+    )
+    return forecast_item(item, COLD, fac, TODAY, 14)
+
+
+def test_cold_chain_transfer_is_flagged_with_handling_note():
+    plan = plan_transfers([cold_fc(A, 0), cold_fc(B, 500)], FACS, 14)
+    assert plan and plan[0].cold_chain
+    assert "2-8 °C" in plan[0].reason
+
+
+def test_cold_chain_medicine_not_sent_beyond_time_limit():
+    far = Facility(id="far", name="Far", kind="PHC", district="D", lat=20.6, lon=73.8)  # ~67 km, ~2.5 h
+    facs = {**FACS, "far": far}
+    assert travel_minutes(67) > 90
+    assert plan_transfers([cold_fc(A, 0), cold_fc(far, 500)], facs, 14) == []
+    # A normal medicine can still make the same trip.
+    assert plan_transfers([fc(A, 0), fc(far, 2000)], facs, 14)
+
+
+def test_assistant_mentions_cold_chain_for_transfers(store):
+    t = next(t for t in store.transfers(TODAY) if t.cold_chain)
+    assert "2-8 °C" in assistant._transfer_line(t)
