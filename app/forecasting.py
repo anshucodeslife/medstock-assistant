@@ -18,6 +18,7 @@ Method
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from datetime import date, timedelta
 from statistics import fmean, pstdev
 
@@ -27,7 +28,20 @@ EWMA_ALPHA = 0.3
 Z_ESSENTIAL = 2.05
 Z_STANDARD = 1.65
 TREND_THRESHOLD = 0.15  # +/-15% change between recent and earlier demand
+RECENT_WINDOW_DAYS = 7
+MIN_TREND_DAYS = 14
 EXPIRY_SOON_DAYS = 30
+
+
+@dataclass(frozen=True)
+class _StockPlan:
+    avg_demand: float
+    safety_stock: int
+    reorder_point: int
+    recommended_order: int
+    expiring_waste: int
+    usable_stock: int
+    days_left: float | None
 
 
 def ewma(values: list[int] | list[float], alpha: float = EWMA_ALPHA) -> float:
@@ -42,9 +56,9 @@ def ewma(values: list[int] | list[float], alpha: float = EWMA_ALPHA) -> float:
 
 def demand_trend(values: list[int]) -> str:
     """Compare the last 7 days with the period before to label the trend."""
-    if len(values) < 14:
+    if len(values) < MIN_TREND_DAYS:
         return "stable"
-    recent, earlier = fmean(values[-7:]), fmean(values[:-7])
+    recent, earlier = fmean(values[-RECENT_WINDOW_DAYS:]), fmean(values[:-RECENT_WINDOW_DAYS])
     if earlier == 0:
         return "rising" if recent > 0 else "stable"
     change = (recent - earlier) / earlier
@@ -80,7 +94,8 @@ def classify_risk(
     return RiskLevel.OK
 
 
-def _reason(risk: RiskLevel, days: float | None, lead: int, trend: str, waste: int, unit: str) -> str:
+def _reason(risk: RiskLevel, plan: _StockPlan, lead: int, trend: str, unit: str) -> str:
+    days = plan.days_left
     parts: list[str] = []
     if days is None:
         parts.append("No recent demand recorded.")
@@ -94,8 +109,8 @@ def _reason(risk: RiskLevel, days: float | None, lead: int, trend: str, waste: i
         parts.append("Stock including pending orders is below the reorder point.")
     if trend == "rising":
         parts.append("Demand is rising.")
-    if waste:
-        parts.append(f"About {waste} {unit}s may expire before use.")
+    if plan.expiring_waste:
+        parts.append(f"About {plan.expiring_waste} {unit}s may expire before use.")
     return " ".join(parts)
 
 
@@ -126,6 +141,24 @@ def expiry_action(stock: int, waste: int, expiry_days: int | None, unit: str) ->
     return None
 
 
+def _compute_stock_plan(item: StockItem, essential: bool, review_period: int) -> _StockPlan:
+    """Compute demand, expiry-adjusted usable stock, safety stock, and order targets."""
+    usage = item.daily_usage
+    avg = ewma(usage)
+    sigma = pstdev(usage) if len(usage) > 1 else 0.0
+    z = Z_ESSENTIAL if essential else Z_STANDARD
+    lead = item.lead_time_days
+
+    waste = expiring_waste(item.stock, avg, item.expiry_days)
+    usable = item.stock - waste
+    safety = math.ceil(z * sigma * math.sqrt(lead)) if avg > 0 else 0
+    reorder_point = math.ceil(avg * lead) + safety
+    order_up_to = avg * (lead + review_period) + safety
+    recommended = max(0, math.ceil(order_up_to - usable - item.on_order)) if avg > 0 else 0
+    days = round(usable / avg, 1) if avg > 0 else None
+    return _StockPlan(avg, safety, reorder_point, recommended, waste, usable, days)
+
+
 def forecast_item(
     item: StockItem,
     medicine: Medicine,
@@ -134,26 +167,20 @@ def forecast_item(
     review_period: int,
 ) -> Forecast:
     """Build the full forecast and recommendation for one stock item."""
-    usage = item.daily_usage
-    avg = ewma(usage)
-    sigma = pstdev(usage) if len(usage) > 1 else 0.0
-    z = Z_ESSENTIAL if medicine.essential else Z_STANDARD
+    plan = _compute_stock_plan(item, medicine.essential, review_period)
     lead = item.lead_time_days
-
-    waste = expiring_waste(item.stock, avg, item.expiry_days)
-    usable = item.stock - waste
-
-    safety = math.ceil(z * sigma * math.sqrt(lead)) if avg > 0 else 0
-    reorder_point = math.ceil(avg * lead) + safety
-    order_up_to = avg * (lead + review_period) + safety
-    recommended = max(0, math.ceil(order_up_to - usable - item.on_order)) if avg > 0 else 0
-
-    days = round(usable / avg, 1) if avg > 0 else None
-    stockout_date = today + timedelta(days=math.floor(days)) if days is not None else None
+    stockout_date = today + timedelta(days=math.floor(plan.days_left)) if plan.days_left is not None else None
     expiry_date = today + timedelta(days=item.expiry_days) if item.expiry_days is not None else None
-
-    trend = demand_trend(usage)
-    risk = classify_risk(usable, item.on_order, avg, days, lead, reorder_point, review_period)
+    trend = demand_trend(item.daily_usage)
+    risk = classify_risk(
+        plan.usable_stock,
+        item.on_order,
+        plan.avg_demand,
+        plan.days_left,
+        lead,
+        plan.reorder_point,
+        review_period,
+    )
 
     return Forecast(
         facility_id=facility.id,
@@ -166,20 +193,20 @@ def forecast_item(
         stock=item.stock,
         on_order=item.on_order,
         lead_time_days=lead,
-        avg_daily_demand=round(avg, 2),
+        avg_daily_demand=round(plan.avg_demand, 2),
         trend=trend,
-        days_to_stockout=days,
+        days_to_stockout=plan.days_left,
         stockout_date=stockout_date,
-        safety_stock=safety,
-        reorder_point=reorder_point,
-        recommended_order=recommended,
-        expiring_waste=waste,
-        usable_stock=usable,
+        safety_stock=plan.safety_stock,
+        reorder_point=plan.reorder_point,
+        recommended_order=plan.recommended_order,
+        expiring_waste=plan.expiring_waste,
+        usable_stock=plan.usable_stock,
         days_to_expiry=item.expiry_days,
         expiry_date=expiry_date,
-        expiry_action=expiry_action(item.stock, waste, item.expiry_days, medicine.unit),
+        expiry_action=expiry_action(item.stock, plan.expiring_waste, item.expiry_days, medicine.unit),
         risk=risk,
-        reason=_reason(risk, days, lead, trend, waste, medicine.unit),
+        reason=_reason(risk, plan, lead, trend, medicine.unit),
     )
 
 

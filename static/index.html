@@ -85,7 +85,17 @@
             </div>
           </div>
           <ul id="transfers" class="transfers" aria-labelledby="transfers-heading" aria-describedby="transfers-hint"></ul>
-          <p id="transfer-status" class="form-status" role="status" aria-live="polite"></p>
+          <p id="transfer-status" class="form-status" role="status" aria-live="polite" tabindex="-1"></p>
+        </section>
+
+        <section id="audit-panel" class="panel" aria-labelledby="audit-heading" hidden>
+          <div class="panel-head">
+            <div>
+              <h2 id="audit-heading">Approved transfers log</h2>
+              <p class="panel-sub">Most recent verified stock movements across the district.</p>
+            </div>
+          </div>
+          <ul id="approved-transfers" class="audit-list" aria-labelledby="audit-heading"></ul>
         </section>
       </div>
 
@@ -105,7 +115,8 @@
             <button type="button" class="chip" data-q="Why might we run short, and what should we do?">Why shortages?</button>
           </div>
 
-          <div id="chat-log" class="chat-log" role="log" aria-live="polite" aria-label="Conversation"></div>
+          <div id="chat-log" class="chat-log" role="log" aria-live="polite" aria-label="Conversation" tabindex="0"></div>
+          <p id="chat-status" class="visually-hidden" role="status" aria-live="polite"></p>
 
           <form id="chat-form" class="chat-form">
             <label for="chat-input" class="visually-hidden">Your question</label>
@@ -115,7 +126,8 @@
           </form>
         </section>
 
-        <section class="panel">
+        <section class="panel" aria-labelledby="register-heading">
+          <h2 id="register-heading" class="visually-hidden">Daily stock register</h2>
           <details class="register">
             <summary>Update today's stock register</summary>
             <form id="stock-form" class="stock-form">

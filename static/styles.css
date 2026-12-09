@@ -7,7 +7,7 @@
   --border: #e2e7f0;
   --brand: #0b5cad;
   --brand-dark: #0b3d91;
-  --accent: #0e7490;
+  --accent: #0b5375;
   --focus: #ffbf47;
   --critical-bg: #fde8e8; --critical-fg: #9b1c1c; --critical-bar: #dc2626;
   --high-bg: #fff1e0;     --high-fg: #8a3b00;     --high-bar: #ea580c;
@@ -26,11 +26,12 @@ body { margin: 0; background: var(--bg); color: var(--text); font-size: 1rem; -w
 .skip-link { position: absolute; left: -999px; top: 0; background: var(--brand-dark); color: #fff; padding: .6rem 1rem; z-index: 10; border-radius: 8px; }
 .skip-link:focus { left: 1rem; top: 1rem; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+:focus-visible { outline: 3px solid var(--brand-dark); outline-offset: 2px; box-shadow: 0 0 0 5px var(--focus); }
+.site-header :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; box-shadow: none; }
 
 /* ------------------------------------------------------------------ header */
 .site-header {
-  background: linear-gradient(120deg, #0b3d91 0%, #0b5cad 55%, #0e7490 100%);
+  background: linear-gradient(120deg, #0b3d91 0%, #0b5cad 55%, #0b5375 100%);
   color: #fff;
   padding: 1.5rem 0 4.5rem;
 }
@@ -38,7 +39,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-size: 1rem; -w
 .brand { display: flex; gap: .9rem; align-items: center; max-width: 640px; }
 .brand-mark { width: 52px; height: 52px; flex: none; }
 h1 { margin: 0; font-size: 1.65rem; letter-spacing: -.01em; }
-.tagline { margin: .15rem 0 0; color: #dbe8f8; font-size: .98rem; }
+.tagline { margin: .15rem 0 0; color: #ffffff; font-size: .98rem; }
 .context {
   display: flex; gap: .75rem; flex-wrap: wrap;
   background: rgba(255, 255, 255, .12); border: 1px solid rgba(255, 255, 255, .25);
@@ -125,9 +126,11 @@ tbody tr:last-child td { border-bottom: 0; }
 .risk-ok { background: var(--ok-bg); color: var(--ok-fg); }
 
 /* --------------------------------------------------------------- transfers */
-.transfers { list-style: none; padding: 0; margin: 0; display: grid; gap: .8rem; }
+.transfers, .audit-list { list-style: none; padding: 0; margin: 0; display: grid; gap: .8rem; }
 .transfer { border: 1px solid var(--border); border-radius: 14px; padding: .85rem 1.1rem; background: var(--surface-2); }
 .transfer-waste { border-left: 4px solid var(--ok-bar); }
+.audit-item { border: 1px solid var(--border); border-left: 4px solid var(--brand); border-radius: 14px; padding: .75rem 1rem; background: var(--surface-2); font-size: .92rem; }
+.audit-meta { display: block; color: var(--muted); font-size: .84rem; margin-top: .2rem; }
 .transfer-top { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; flex-wrap: wrap; }
 .transfer-qty { font-weight: 800; font-size: 1.05rem; }
 .route { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin: .2rem 0; font-weight: 600; }
@@ -160,7 +163,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .chat-form { display: flex; gap: .5rem; margin-top: .8rem; }
 .chat-form input { flex: 1; min-width: 0; }
 .btn {
-  font: inherit; font-weight: 700; background: var(--brand); color: #fff; border: 0; border-radius: 10px;
+  font: inherit; font-weight: 700; background: var(--brand); color: #fff; border: 1px solid transparent; border-radius: 10px;
   padding: .55rem 1.15rem; cursor: pointer; min-height: 44px; transition: background .15s;
 }
 .btn:hover { background: var(--brand-dark); }
@@ -178,9 +181,12 @@ tbody tr:last-child td { border-bottom: 0; }
 .site-footer { color: var(--muted); font-size: .88rem; padding-bottom: 2rem; }
 
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; } }
+@media (forced-colors: active) {
+  .cover-bar, .badge { border: 1px solid CanvasText; }
+  .cover-fill { background: Highlight; }
+}
 
 /* ---------------------------------------------------------------- dropdowns */
-/* Closed state for every browser: custom chevron, no native arrow. */
 select {
   appearance: none;
   padding-right: 2.6rem;
@@ -194,7 +200,6 @@ select {
 select:hover { border-color: #9db8dc; }
 .site-header select { box-shadow: 0 2px 8px rgba(8, 30, 70, .18); }
 
-/* Open list, where supported (Chromium customizable select). Others keep the native list. */
 @supports (appearance: base-select) {
   select, select::picker(select) { appearance: base-select; }
   select { background-image: none; display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding-right: .95rem; }
@@ -228,7 +233,7 @@ select:hover { border-color: #9db8dc; }
     cursor: pointer;
   }
   option:hover, option:focus-visible { background: #eef4fb; outline: none; }
-  option:focus-visible { box-shadow: inset 0 0 0 2px var(--brand); }
+  option:focus-visible { box-shadow: inset 0 0 0 3px var(--brand-dark); }
   option:checked { background: #e1ecfa; color: var(--brand-dark); font-weight: 700; }
   option::checkmark { order: 1; margin-left: auto; content: "✓"; color: var(--brand); font-weight: 800; }
 }

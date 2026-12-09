@@ -105,16 +105,17 @@ A new order takes the full lead time; a transfer from a nearby facility arrives 
 
 ## How the solution works
 
-- **Web UI** ([static/](static/)): choose your role and facility to see a risk table with expiry, transfer proposals (with reasons, travel time, a Google Maps route and an **Approve** button for district officers), an assistant chat with one-click suggested questions, and a daily stock-register form. Saving a register entry updates the forecast immediately.
+- **Web UI** ([static/](static/)): choose your role and facility to see a risk table with expiry, transfer proposals (with reasons, travel time, a Google Maps route and an **Approve** button for district officers), an approved-transfers audit log, an assistant chat with one-click suggested questions, and a daily stock-register form. Saving a register entry updates the forecast immediately.
 - **REST API** (interactive docs at `/docs`):
 
 | Method | Path | Purpose |
 |---|---|---|
+| POST | `/api/auth/session` | Issue a signed HMAC-SHA256 Bearer session token for the active role and facility |
 | GET | `/api/facilities`, `/api/medicines` | Reference data |
 | GET | `/api/forecast?facility_id=` | Ranked forecasts and recommendations |
 | GET | `/api/redistribution?facility_id=` | Suggested transfers |
-| POST | `/api/facilities/{id}/stock` | Record today's issues and receipts |
-| POST | `/api/transfers/approve` | District officer approves a transfer proposal (re-checked, then executed) |
+| POST | `/api/facilities/{id}/stock` | Record today's issues and receipts (authenticated pharmacist/officer, facility-scoped) |
+| POST | `/api/transfers/approve` | District officer approves a transfer proposal (Bearer token verified, constraints re-checked, stock moved) |
 | GET | `/api/transfers/approved` | Audit log of approved transfers |
 | POST | `/api/assistant` | Ask the assistant (`message`, `role`, `facility_id`) |
 | GET | `/healthz` | Health check |
@@ -122,30 +123,31 @@ A new order takes the full lead time; a transfer from a nearby facility arrives 
 ### Project structure
 ```
 app/
-  main.py            FastAPI app factory and routes
-  assistant.py       Intent detection, role context, grounded answers, Gemini call
+  main.py            FastAPI app factory, lifespan HTTP pool, APIRouter routes
+  auth.py            HMAC-SHA256 signed session tokens and role/facility verification
+  assistant.py       Intent enum + dispatch table, role context, grounded answers, Gemini call
   forecasting.py     Demand, safety stock, reorder point, risk (pure functions)
   redistribution.py  Transfer planning between nearby facilities (pure functions)
   store.py           Thread-safe in-memory store with cached forecasts
   gemini.py          Async Gemini REST client: safety settings, TTL cache, safe fallback
-  security.py        Security headers, body size limit, rate limiting, request context
+  security.py        Pure-ASGI security headers, streaming body limit, origin guard, rate limiter, request context
   logging_config.py  Cloud Logging structured JSON logs with trace correlation
   config.py          Environment-based settings
-  models.py          Pydantic models (validation)
+  models.py          Pydantic models (validation and input sanitization)
   data/sample_inventory.json   Synthetic demo data
 static/              Accessible HTML/CSS/JS frontend (no build step)
-tests/               pytest suite (131 tests, 99% line and branch coverage)
-.github/workflows/   CI: ruff lint and format, mypy --strict, pytest with coverage gate
+tests/               pytest suite (146 tests, 99% line and branch coverage, strictly typed)
+.github/workflows/   CI: ruff lint and format, mypy --strict (app + tests), pytest with coverage gate
 cloudbuild.yaml      Google Cloud Build pipeline to Cloud Run
 ```
 
 ## Quality in each evaluation area
 
-- **Code quality**: small modules with one job each, pure functions for the maths, full type hints checked by `mypy --strict`, `ruff` lint and format, and a GitHub Actions CI workflow.
-- **Security**: strict Pydantic validation on every input (ID patterns, length and number limits); request body size limit (413) checked before reading; Content-Security-Policy with no inline scripts; `nosniff`, `X-Frame-Options: DENY`, HSTS and other headers; `Cache-Control: no-store` on API data; per-client rate limiting on POST endpoints that cannot be bypassed by forging `X-Forwarded-For`; the API key comes from Secret Manager or the environment and is never logged; Gemini safety settings; the frontend renders server text with `textContent` only (no XSS) and accepts only Google Maps links; prompt-injection guard; the container runs as a non-root user.
-- **Efficiency**: forecasts and transfers are computed once and cached until the next stock update; identical Gemini prompts are answered from a bounded TTL cache (the prompt contains the stock facts, so a stock update never returns a stale answer); algorithms are O(n) per item and O(n log n) for sorting; the LLM is skipped for help requests; the Docker image is slim with four runtime dependencies.
-- **Testing**: 131 tests at 99% line and branch coverage, with a 95% gate in CI. Unit tests for forecasting maths, risk rules, transfer matching, intent detection, the Gemini client and its cache, and the Cloud Logging formatter, expiry-aware redistribution and the approval workflow, plus API tests covering validation, 403, 404, 409, 411, 413, 422 and 429 errors, forged-header rate limiting, request ids and security headers.
-- **Accessibility**: semantic landmarks, a skip link, labelled controls, a table with caption and `scope` attributes, `aria-live` chat and status updates with `aria-busy` while the assistant thinks, risk shown as **text and colour** (not colour alone), map links with screen-reader context and a new-tab warning, WCAG AA contrast, visible focus rings, 44 px touch targets, `prefers-reduced-motion` support and a responsive layout.
+- **Code quality**: small single-purpose modules and `APIRouter` endpoints, pure functions for forecasting and redistribution, enum-backed intent dispatch, full type hints across both `app/` and `tests/` checked by `mypy --strict`, `ruff` lint and format, and GitHub Actions CI.
+- **Security**: signed HMAC-SHA256 Bearer session tokens (`POST /api/auth/session`) enforcing server-side RBAC and facility scoping (preventing client-supplied role spoofing and cross-facility IDOR); same-origin `Origin` guard on state-changing API requests; strict Pydantic validation and control-character sanitization; pure-ASGI streaming request body size limit (`413` on both oversized `Content-Length` and chunked streams); strict Content-Security-Policy (with scoped CSP on `/docs` and optional `ENABLE_DOCS=false`), `nosniff`, `X-Frame-Options: DENY`, `Cross-Origin-Resource-Policy: same-origin`, `X-Permitted-Cross-Domain-Policies: none`, HSTS, and `Cache-Control: no-store` on API responses; LRU/TTL sliding-window rate limiter on POST endpoints that ignores forged `X-Forwarded-For` hops; Secret Manager/env `GEMINI_API_KEY` never logged; Gemini safety settings and prompt-injection delimiters; XSS-safe DOM (`textContent` only, Google Maps URL allowlist); non-root Docker user.
+- **Efficiency**: forecasts and transfers are computed once and cached until the next stock update; identical Gemini prompts are answered from a bounded TTL/LRU cache while live requests share a pooled `httpx.AsyncClient` via FastAPI lifespan; pure-ASGI middlewares avoid `BaseHTTPMiddleware` response buffering; algorithms are O(n) per item and O(n log n) for sorting; static assets carry cache headers (`max-age=300`) with zero build overhead; slim Docker image with four runtime dependencies.
+- **Testing**: 146 tests at 99% line and branch coverage (`fail_under = 95` in CI), covering forecasting maths, expiry-aware & cold-chain redistribution, the exact challenge A/B/C worked example, signed token auth/RBAC/IDOR checks, Gemini fallback and caching, Cloud Logging trace correlation, streaming body limits, cross-origin rejection, rate limiting, and automated HTML/CSS/JS accessibility & WCAG contrast checks.
+- **Accessibility**: semantic landmarks (`header`, `main`, `aside`, `footer`, labelled `section`s), a skip link, explicitly labelled controls, table with `caption` and `scope` attributes, keyboard-scrollable `tabindex="0"` `aria-live` chat log plus explicit screen-reader status announcements, focus retention after transfer approvals, risk shown as **text, dot, and colour**, map links with screen-reader context and new-tab notice, verified WCAG AA contrast (`>= 4.5:1` text, `>= 3:1` high-contrast focus rings), 44 px touch targets, `forced-colors` and `prefers-reduced-motion` support, and a responsive layout.
 
 ## Run locally
 

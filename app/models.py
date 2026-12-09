@@ -2,15 +2,25 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 ID_PATTERN = r"^[a-z0-9-]{1,40}$"
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 Role = Literal["pharmacist", "district_officer", "health_worker"]
+
+
+def _clean_text(value: str) -> str:
+    """Strip surrounding whitespace and disallow ASCII control characters."""
+    cleaned = _CONTROL_CHARS_RE.sub("", value).strip()
+    if not cleaned:
+        raise ValueError("Text cannot be empty or whitespace only.")
+    return cleaned
 
 
 class RiskLevel(StrEnum):
@@ -116,11 +126,10 @@ class StockUpdate(BaseModel):
 
 
 class TransferApproval(BaseModel):
-    """An authorised officer approves a proposed transfer (optionally for fewer units)."""
+    """Approval request for a proposed transfer (actor role comes from the verified session token)."""
 
     transfer_id: str = Field(pattern=r"^[a-z0-9-]{1,40}\.[a-z0-9-]{1,40}\.[a-z0-9-]{1,40}$")
     quantity: int | None = Field(default=None, gt=0, le=1_000_000)
-    role: Role
     approved_by: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9 .,'-]+$")
 
 
@@ -140,10 +149,32 @@ class TransferRecord(BaseModel):
     approved_on: date
 
 
+class SessionRequest(BaseModel):
+    """Request a signed session token for the selected role and facility context."""
+
+    role: Role
+    facility_id: str | None = Field(default=None, pattern=ID_PATTERN)
+
+
+class SessionResponse(BaseModel):
+    """Signed bearer token and verified role scope."""
+
+    token: str
+    scheme: Literal["Bearer"] = "Bearer"
+    role: Role
+    facility_id: str | None
+    expires_in: int
+
+
 class AssistantRequest(BaseModel):
     message: str = Field(min_length=1, max_length=500)
     role: Role = "pharmacist"
     facility_id: str | None = Field(default=None, pattern=ID_PATTERN)
+
+    @field_validator("message")
+    @classmethod
+    def sanitize_message(cls, value: str) -> str:
+        return _clean_text(value)
 
 
 class AssistantResponse(BaseModel):

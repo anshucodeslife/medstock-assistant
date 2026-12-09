@@ -120,7 +120,57 @@ def _extract_text(data: dict[str, Any]) -> str:
     return "".join(p.get("text", "") for p in parts).strip()
 
 
-async def generate(system_instruction: str, prompt: str, settings: Settings) -> str | None:
+async def _attempt_model(
+    client: httpx.AsyncClient,
+    model: str,
+    payload: dict[str, object],
+    headers: dict[str, str],
+    is_last: bool,
+) -> tuple[str | None, bool]:
+    """Call one Gemini model. Returns ``(text, should_retry_next)``."""
+    try:
+        resp = await client.post(API_URL.format(model=model), json=payload, headers=headers)
+        if resp.status_code >= httpx.codes.BAD_REQUEST:
+            # Status code and Google's error status only: never the key, prompt or body.
+            retry = resp.status_code in RETRYABLE_STATUS and not is_last
+            logger.warning(
+                "Gemini model %s failed (HTTP %s %s)%s",
+                model,
+                resp.status_code,
+                _error_status(resp),
+                ", trying next model" if retry else "",
+            )
+            return None, retry
+        return _extract_text(resp.json()), False
+    except httpx.TimeoutException:
+        logger.warning("Gemini model %s timed out%s", model, "" if is_last else ", trying next model")
+        return None, not is_last
+    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, AttributeError) as exc:
+        logger.warning("Gemini unavailable, using rule-based reply (%s: %s)", type(exc).__name__, exc)
+        return None, False
+
+
+async def _run_fallback_chain(
+    client: httpx.AsyncClient,
+    models: list[str],
+    payload: dict[str, object],
+    headers: dict[str, str],
+) -> str:
+    for idx, model in enumerate(models):
+        text, should_retry = await _attempt_model(client, model, payload, headers, idx == len(models) - 1)
+        if text:
+            return text
+        if not should_retry:
+            return ""
+    return ""
+
+
+async def generate(
+    system_instruction: str,
+    prompt: str,
+    settings: Settings,
+    client: httpx.AsyncClient | None = None,
+) -> str | None:
     """Return Gemini's text answer, or None if it is unavailable."""
     if not settings.gemini_enabled:
         return None
@@ -133,37 +183,15 @@ async def generate(system_instruction: str, prompt: str, settings: Settings) -> 
     payload = build_payload(system_instruction, prompt)
     models = [settings.gemini_model, *(m for m in FALLBACK_MODELS if m != settings.gemini_model)]
     started = time.perf_counter()
-    text = ""
-    async with httpx.AsyncClient(timeout=settings.gemini_timeout_s) as client:
-        for model in models:
-            last = model == models[-1]
-            try:
-                resp = await client.post(API_URL.format(model=model), json=payload, headers=headers)
-                if resp.status_code >= 400:
-                    # Status code and Google's error status only: never the key, prompt or body.
-                    logger.warning(
-                        "Gemini model %s failed (HTTP %s %s)%s",
-                        model,
-                        resp.status_code,
-                        _error_status(resp),
-                        "" if last or resp.status_code not in RETRYABLE_STATUS else ", trying next model",
-                    )
-                    if resp.status_code in RETRYABLE_STATUS and not last:
-                        continue
-                    return None
-                text = _extract_text(resp.json())
-                break
-            except httpx.TimeoutException:
-                logger.warning("Gemini model %s timed out%s", model, "" if last else ", trying next model")
-                if not last:
-                    continue
-                return None
-            except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, AttributeError) as exc:
-                logger.warning("Gemini unavailable, using rule-based reply (%s: %s)", type(exc).__name__, exc)
-                return None
 
-    logger.info("Gemini answered in %.0f ms", (time.perf_counter() - started) * 1000)
+    if client is not None:
+        text = await _run_fallback_chain(client, models, payload, headers)
+    else:
+        async with httpx.AsyncClient(timeout=settings.gemini_timeout_s) as owned:
+            text = await _run_fallback_chain(owned, models, payload, headers)
+
     if not text:
         return None
+    logger.info("Gemini answered in %.0f ms", (time.perf_counter() - started) * 1000)
     _cache.set(key, text)
     return text

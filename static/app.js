@@ -2,6 +2,8 @@
 
 // All server text is inserted with textContent, never innerHTML, so the page is safe from XSS.
 
+const COLD_CHAIN_LABEL = "Cold chain 2–8 °C";
+
 const $ = (sel) => document.querySelector(sel);
 const els = {
   role: $("#role"),
@@ -10,16 +12,22 @@ const els = {
   summaryText: $("#summary-text"),
   tbody: $("#risk-table tbody"),
   transfers: $("#transfers"),
+  auditPanel: $("#audit-panel"),
+  approvedTransfers: $("#approved-transfers"),
   log: $("#chat-log"),
+  chatStatus: $("#chat-status"),
   chatForm: $("#chat-form"),
   chatInput: $("#chat-input"),
   stockForm: $("#stock-form"),
   stockMedicine: $("#stock-medicine"),
+  stockConsumed: $("#stock-consumed"),
+  stockReceived: $("#stock-received"),
   stockStatus: $("#stock-status"),
   transferStatus: $("#transfer-status"),
 };
 
 let facilities = [];
+let sessionToken = null;
 
 function el(tag, props = {}, text) {
   const node = document.createElement(tag);
@@ -28,23 +36,45 @@ function el(tag, props = {}, text) {
   return node;
 }
 
-async function api(path, options = {}) {
-  const res = await fetch(path, {
-    headers: { "Content-Type": "application/json" },
-    ...options,
-  });
+function context() {
+  const role = els.role.value;
+  const facilityId = els.facility.value || null;
+  return { role, facility_id: facilityId };
+}
+
+async function rawFetch(path, options = {}) {
+  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  if (sessionToken && !headers.Authorization) {
+    headers.Authorization = `Bearer ${sessionToken}`;
+  }
+  const res = await fetch(path, { ...options, headers });
   const body = await res.json().catch(() => ({}));
+  return { res, body };
+}
+
+async function syncSession() {
+  const { res, body } = await rawFetch("/api/auth/session", {
+    method: "POST",
+    body: JSON.stringify(context()),
+  });
+  if (!res.ok) {
+    sessionToken = null;
+    throw new Error(typeof body.detail === "string" ? body.detail : "Could not start role session.");
+  }
+  sessionToken = body.token;
+}
+
+async function api(path, options = {}, retried = false) {
+  const { res, body } = await rawFetch(path, options);
+  if (res.status === 401 && !retried && path !== "/api/auth/session") {
+    await syncSession();
+    return api(path, options, true);
+  }
   if (!res.ok) {
     const detail = typeof body.detail === "string" ? body.detail : "Please check your input and try again.";
     throw new Error(detail);
   }
   return body;
-}
-
-function context() {
-  const role = els.role.value;
-  const facilityId = els.facility.value || null;
-  return { role, facility_id: facilityId };
 }
 
 function renderFacilityOptions() {
@@ -55,7 +85,8 @@ function renderFacilityOptions() {
   for (const f of facilities) els.facility.append(el("option", { value: f.id }, f.name));
   const values = Array.from(els.facility.options, (o) => o.value);
   els.facility.value = values.includes(previous) ? previous : values[0];
-  els.stockForm.closest(".panel").hidden = !els.facility.value;
+  const canEditStock = Boolean(els.facility.value) && els.role.value !== "health_worker";
+  els.stockForm.closest(".panel").hidden = !canEditStock;
 }
 
 function riskBadge(risk) {
@@ -75,7 +106,6 @@ function coverCell(f) {
   else text = `${f.days_to_stockout.toFixed(0)} days left`;
   td.append(el("span", { className: "cover-text" }, text));
   td.append(el("span", { className: "cover-sub" }, `Resupply: ${f.lead_time_days} days`));
-  // Visual only (the text above carries the meaning): cover relative to twice the lead time.
   const bar = el("span", { className: "cover-bar" });
   bar.setAttribute("aria-hidden", "true");
   const fill = el("span", { className: `cover-fill risk-${f.risk}` });
@@ -90,13 +120,15 @@ async function refreshDashboard() {
   const { facility_id } = context();
   const qs = facility_id ? `?facility_id=${encodeURIComponent(facility_id)}` : "";
   try {
-    const [forecasts, transfers] = await Promise.all([
+    const [forecasts, transfers, approved] = await Promise.all([
       api(`/api/forecast${qs}`),
       api(`/api/redistribution${qs}`),
+      api("/api/transfers/approved"),
     ]);
     renderSummary(forecasts, transfers);
     renderTable(forecasts);
     renderTransfers(transfers);
+    renderApprovedTransfers(approved);
   } catch (err) {
     els.summary.replaceChildren(el("p", { className: "msg msg-error" }, `Could not load data: ${err.message}`));
   }
@@ -104,7 +136,11 @@ async function refreshDashboard() {
 
 function kpi(label, value, note, className) {
   const card = el("div", { className: `kpi ${className}` });
-  card.append(el("p", { className: "kpi-label" }, label), el("p", { className: "kpi-value" }, value), el("p", { className: "kpi-note" }, note));
+  card.append(
+    el("p", { className: "kpi-label" }, label),
+    el("p", { className: "kpi-value" }, value),
+    el("p", { className: "kpi-note" }, note),
+  );
   return card;
 }
 
@@ -135,9 +171,8 @@ function renderTable(forecasts) {
     const tr = el("tr");
     const name = el("td");
     name.append(el("span", { className: "med-name" }, f.medicine_name));
-    if (f.cold_chain) name.append(el("span", { className: "tag tag-cold" }, "Cold chain 2–8 °C"));
+    if (f.cold_chain) name.append(el("span", { className: "tag tag-cold" }, COLD_CHAIN_LABEL));
     if (showFacility) name.append(el("span", { className: "med-facility" }, f.facility_name));
-    // The stock-cover column already shows days left, so drop that sentence from the reason.
     const why = f.reason.replace(/^(About \d+ days of stock left; resupply takes \d+ days\.|Out of stock now\.|No recent demand recorded\.)\s*/, "");
     if (why) name.append(el("span", { className: "med-reason" }, why));
     if (f.expiry_action) name.append(el("span", { className: "expiry-note" }, `Expiry: ${f.expiry_action}`));
@@ -173,7 +208,7 @@ function renderTransfers(transfers) {
       const tags = el("div", { className: "tags" });
       tags.append(el("span", { className: "tag" }, `${t.distance_km} km`), el("span", { className: "tag" }, `~${t.travel_minutes} min by road`));
       if (t.prevents_waste) tags.append(el("span", { className: "tag tag-waste" }, `Saves ${t.prevents_waste.toLocaleString()} from expiry`));
-      if (t.cold_chain) tags.append(el("span", { className: "tag tag-cold" }, "Cold chain 2–8 °C"));
+      if (t.cold_chain) tags.append(el("span", { className: "tag tag-cold" }, COLD_CHAIN_LABEL));
       li.append(top, route, tags, el("p", { className: "transfer-reason" }, t.reason));
 
       const actions = el("div", { className: "transfer-actions" });
@@ -183,7 +218,6 @@ function renderTransfers(transfers) {
         approve.addEventListener("click", () => approveTransfer(t, approve));
         actions.append(approve);
       }
-      // Only allow Google Maps URLs from the server, opened safely in a new tab.
       if (typeof t.maps_url === "string" && t.maps_url.startsWith("https://www.google.com/maps/")) {
         const link = el("a", { href: t.maps_url, target: "_blank", rel: "noopener noreferrer", className: "maps-link" }, "Route on Google Maps");
         link.append(el("span", { className: "visually-hidden" }, ` from ${t.from_facility_name} to ${t.to_facility_name} (opens in a new tab)`));
@@ -195,15 +229,36 @@ function renderTransfers(transfers) {
   );
 }
 
+function renderApprovedTransfers(records) {
+  els.auditPanel.hidden = !records.length;
+  if (!records.length) {
+    els.approvedTransfers.replaceChildren();
+    return;
+  }
+  els.approvedTransfers.replaceChildren(
+    ...records.map((r) => {
+      const li = el("li", { className: "audit-item" });
+      li.append(
+        el("strong", {}, `${r.quantity.toLocaleString()} ${r.unit}s of ${r.medicine_name}`),
+        document.createTextNode(`: ${r.from_facility_name} → ${r.to_facility_name}`),
+        el("span", { className: "audit-meta" }, `Approved by ${r.approved_by} on ${r.approved_on}`),
+      );
+      return li;
+    }),
+  );
+}
+
 async function approveTransfer(t, button) {
   button.disabled = true;
   try {
     const record = await api("/api/transfers/approve", {
       method: "POST",
-      body: JSON.stringify({ transfer_id: t.id, role: els.role.value, approved_by: "District health officer" }),
+      body: JSON.stringify({ transfer_id: t.id, approved_by: "District health officer" }),
     });
     els.transferStatus.textContent = `Approved: ${record.quantity} ${record.unit}s of ${record.medicine_name} from ${record.from_facility_name} to ${record.to_facility_name}. Stock and forecasts updated.`;
     await refreshDashboard();
+    const nextButton = els.transfers.querySelector(".btn-approve");
+    (nextButton || els.transferStatus).focus();
   } catch (err) {
     els.transferStatus.textContent = `Not approved: ${err.message}`;
     button.disabled = false;
@@ -224,6 +279,7 @@ async function ask(message) {
   const button = els.chatForm.querySelector("button");
   button.disabled = true;
   els.log.setAttribute("aria-busy", "true");
+  els.chatStatus.textContent = "Checking live stock data…";
   try {
     const res = await api("/api/assistant", {
       method: "POST",
@@ -235,6 +291,7 @@ async function ask(message) {
   } finally {
     button.disabled = false;
     els.log.setAttribute("aria-busy", "false");
+    els.chatStatus.textContent = "";
   }
 }
 
@@ -242,6 +299,8 @@ async function saveStock(event) {
   event.preventDefault();
   const { facility_id } = context();
   if (!facility_id) return;
+  const button = els.stockForm.querySelector("button[type='submit']");
+  button.disabled = true;
   const data = new FormData(els.stockForm);
   const payload = {
     medicine_id: data.get("medicine_id"),
@@ -254,10 +313,23 @@ async function saveStock(event) {
       body: JSON.stringify(payload),
     });
     els.stockStatus.textContent = `Saved. New stock: ${item.stock.toLocaleString()}. Forecast updated.`;
-    els.stockForm.reset();
+    els.stockConsumed.value = "0";
+    els.stockReceived.value = "0";
     await refreshDashboard();
   } catch (err) {
     els.stockStatus.textContent = `Not saved: ${err.message}`;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function onContextChange() {
+  renderFacilityOptions();
+  try {
+    await syncSession();
+    await refreshDashboard();
+  } catch (err) {
+    els.summary.replaceChildren(el("p", { className: "msg msg-error" }, `Session error: ${err.message}`));
   }
 }
 
@@ -271,11 +343,16 @@ async function init() {
     return;
   }
   renderFacilityOptions();
+  try {
+    await syncSession();
+  } catch (err) {
+    addMessage(`Could not start session: ${err.message}`, "error");
+  }
   addMessage("Hello! Pick your role and facility, then ask me about stock risks, orders, transfers or expiry.", "bot");
   await refreshDashboard();
 
-  els.role.addEventListener("change", () => { renderFacilityOptions(); refreshDashboard(); });
-  els.facility.addEventListener("change", () => { renderFacilityOptions(); refreshDashboard(); });
+  els.role.addEventListener("change", onContextChange);
+  els.facility.addEventListener("change", onContextChange);
   els.chatForm.addEventListener("submit", (e) => {
     e.preventDefault();
     const value = els.chatInput.value;

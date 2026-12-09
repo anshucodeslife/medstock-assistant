@@ -37,6 +37,8 @@ def _synthetic_history(seed: str, base: float, trend: float, days: int) -> list[
 
 
 class InventoryStore:
+    """Thread-safe in-memory store holding stock registers, cached snapshots, and transfer logs."""
+
     def __init__(self, data_file: Path = DATA_FILE, review_period: int = 14) -> None:
         raw = json.loads(data_file.read_text(encoding="utf-8"))
         days = int(raw.get("history_days", 28))

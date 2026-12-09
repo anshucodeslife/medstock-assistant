@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from dataclasses import dataclass
 from urllib.parse import urlencode
 
 from app.forecasting import priority_key
@@ -32,6 +33,15 @@ AVG_ROAD_SPEED_KMH = 35.0
 # Typical validated hold time of an insulated carrier with ice packs, with a safety margin.
 COLD_CHAIN_MAX_MINUTES = 90
 COLD_CHAIN_NOTE = "Keep at 2-8 °C: ship in an insulated carrier with ice packs, and do not freeze."
+GOOGLE_MAPS_DIRECTIONS = "https://www.google.com/maps/dir/"
+
+
+@dataclass(frozen=True)
+class _TransferMatch:
+    donor: Forecast
+    distance: float
+    quantity: int
+    saved: int
 
 
 def haversine_km(a: Facility, b: Facility) -> float:
@@ -39,9 +49,6 @@ def haversine_km(a: Facility, b: Facility) -> float:
     lat1, lon1, lat2, lon2 = map(math.radians, (a.lat, a.lon, b.lat, b.lon))
     h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
     return 2 * EARTH_RADIUS_KM * math.asin(math.sqrt(h))
-
-
-GOOGLE_MAPS_DIRECTIONS = "https://www.google.com/maps/dir/"
 
 
 def maps_directions_url(origin: Facility, destination: Facility) -> str:
@@ -114,29 +121,6 @@ def _transfer_reason(receiver: Forecast, donor: Forecast, qty: int, saved: int) 
     return text
 
 
-def _make_transfer(
-    receiver: Forecast, donor: Forecast, facilities: dict[str, Facility], distance: float, qty: int, saved: int
-) -> Transfer:
-    from_fac, to_fac = facilities[donor.facility_id], facilities[receiver.facility_id]
-    return Transfer(
-        id=transfer_id(receiver.medicine_id, donor.facility_id, receiver.facility_id),
-        medicine_id=receiver.medicine_id,
-        medicine_name=receiver.medicine_name,
-        unit=receiver.unit,
-        from_facility_id=donor.facility_id,
-        from_facility_name=from_fac.name,
-        to_facility_id=receiver.facility_id,
-        to_facility_name=receiver.facility_name,
-        quantity=qty,
-        distance_km=round(distance, 1),
-        travel_minutes=travel_minutes(distance),
-        prevents_waste=saved,
-        cold_chain=receiver.cold_chain,
-        reason=_transfer_reason(receiver, donor, qty, saved),
-        maps_url=maps_directions_url(from_fac, to_fac),
-    )
-
-
 def _reachable(receiver: Forecast, distance: float, max_distance_km: float) -> bool:
     """Within range, and short enough to keep cold-chain items at 2-8 °C."""
     if distance > max_distance_km:
@@ -152,6 +136,27 @@ class _MedicinePlanner:
         self.by_facility = {f.facility_id: f for f in items}
         self.surplus = {f.facility_id: transferable_surplus(f, review_period) for f in items}
         self.expiring = {f.facility_id: f.expiring_waste for f in items}
+
+    def _build_transfer(self, receiver: Forecast, match: _TransferMatch) -> Transfer:
+        from_fac = self.facilities[match.donor.facility_id]
+        to_fac = self.facilities[receiver.facility_id]
+        return Transfer(
+            id=transfer_id(receiver.medicine_id, match.donor.facility_id, receiver.facility_id),
+            medicine_id=receiver.medicine_id,
+            medicine_name=receiver.medicine_name,
+            unit=receiver.unit,
+            from_facility_id=match.donor.facility_id,
+            from_facility_name=from_fac.name,
+            to_facility_id=receiver.facility_id,
+            to_facility_name=receiver.facility_name,
+            quantity=match.quantity,
+            distance_km=round(match.distance, 1),
+            travel_minutes=travel_minutes(match.distance),
+            prevents_waste=match.saved,
+            cold_chain=receiver.cold_chain,
+            reason=_transfer_reason(receiver, match.donor, match.quantity, match.saved),
+            maps_url=maps_directions_url(from_fac, to_fac),
+        )
 
     def donors_for(self, receiver: Forecast) -> list[tuple[float, str]]:
         """(distance, donor id): donors with expiring stock first (it would be wasted), then nearest."""
@@ -183,7 +188,7 @@ class _MedicinePlanner:
             self.expiring[donor_id] -= saved
             self.surplus[donor_id] -= qty
             need -= qty
-            transfers.append(_make_transfer(receiver, donor, self.facilities, distance, qty, saved))
+            transfers.append(self._build_transfer(receiver, _TransferMatch(donor, distance, qty, saved)))
         return transfers
 
 
