@@ -134,7 +134,7 @@ app/
   models.py          Pydantic models (validation)
   data/sample_inventory.json   Synthetic demo data
 static/              Accessible HTML/CSS/JS frontend (no build step)
-tests/               pytest suite (127 tests, 99% line and branch coverage)
+tests/               pytest suite (131 tests, 99% line and branch coverage)
 .github/workflows/   CI: ruff lint and format, mypy --strict, pytest with coverage gate
 cloudbuild.yaml      Google Cloud Build pipeline to Cloud Run
 ```
@@ -144,7 +144,7 @@ cloudbuild.yaml      Google Cloud Build pipeline to Cloud Run
 - **Code quality**: small modules with one job each, pure functions for the maths, full type hints checked by `mypy --strict`, `ruff` lint and format, and a GitHub Actions CI workflow.
 - **Security**: strict Pydantic validation on every input (ID patterns, length and number limits); request body size limit (413) checked before reading; Content-Security-Policy with no inline scripts; `nosniff`, `X-Frame-Options: DENY`, HSTS and other headers; `Cache-Control: no-store` on API data; per-client rate limiting on POST endpoints that cannot be bypassed by forging `X-Forwarded-For`; the API key comes from Secret Manager or the environment and is never logged; Gemini safety settings; the frontend renders server text with `textContent` only (no XSS) and accepts only Google Maps links; prompt-injection guard; the container runs as a non-root user.
 - **Efficiency**: forecasts and transfers are computed once and cached until the next stock update; identical Gemini prompts are answered from a bounded TTL cache (the prompt contains the stock facts, so a stock update never returns a stale answer); algorithms are O(n) per item and O(n log n) for sorting; the LLM is skipped for help requests; the Docker image is slim with four runtime dependencies.
-- **Testing**: 127 tests at 99% line and branch coverage, with a 95% gate in CI. Unit tests for forecasting maths, risk rules, transfer matching, intent detection, the Gemini client and its cache, and the Cloud Logging formatter, expiry-aware redistribution and the approval workflow, plus API tests covering validation, 403, 404, 409, 411, 413, 422 and 429 errors, forged-header rate limiting, request ids and security headers.
+- **Testing**: 131 tests at 99% line and branch coverage, with a 95% gate in CI. Unit tests for forecasting maths, risk rules, transfer matching, intent detection, the Gemini client and its cache, and the Cloud Logging formatter, expiry-aware redistribution and the approval workflow, plus API tests covering validation, 403, 404, 409, 411, 413, 422 and 429 errors, forged-header rate limiting, request ids and security headers.
 - **Accessibility**: semantic landmarks, a skip link, labelled controls, a table with caption and `scope` attributes, `aria-live` chat and status updates with `aria-busy` while the assistant thinks, risk shown as **text and colour** (not colour alone), map links with screen-reader context and a new-tab warning, WCAG AA contrast, visible focus rings, 44 px touch targets, `prefers-reduced-motion` support and a responsive layout.
 
 ## Run locally

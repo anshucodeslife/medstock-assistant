@@ -114,6 +114,79 @@ def _transfer_reason(receiver: Forecast, donor: Forecast, qty: int, saved: int) 
     return text
 
 
+def _make_transfer(
+    receiver: Forecast, donor: Forecast, facilities: dict[str, Facility], distance: float, qty: int, saved: int
+) -> Transfer:
+    from_fac, to_fac = facilities[donor.facility_id], facilities[receiver.facility_id]
+    return Transfer(
+        id=transfer_id(receiver.medicine_id, donor.facility_id, receiver.facility_id),
+        medicine_id=receiver.medicine_id,
+        medicine_name=receiver.medicine_name,
+        unit=receiver.unit,
+        from_facility_id=donor.facility_id,
+        from_facility_name=from_fac.name,
+        to_facility_id=receiver.facility_id,
+        to_facility_name=receiver.facility_name,
+        quantity=qty,
+        distance_km=round(distance, 1),
+        travel_minutes=travel_minutes(distance),
+        prevents_waste=saved,
+        cold_chain=receiver.cold_chain,
+        reason=_transfer_reason(receiver, donor, qty, saved),
+        maps_url=maps_directions_url(from_fac, to_fac),
+    )
+
+
+def _reachable(receiver: Forecast, distance: float, max_distance_km: float) -> bool:
+    """Within range, and short enough to keep cold-chain items at 2-8 °C."""
+    if distance > max_distance_km:
+        return False
+    return not (receiver.cold_chain and travel_minutes(distance) > COLD_CHAIN_MAX_MINUTES)
+
+
+class _MedicinePlanner:
+    """Greedy matching for one medicine; tracks each donor's remaining surplus and expiring stock."""
+
+    def __init__(self, items: list[Forecast], facilities: dict[str, Facility], review_period: int) -> None:
+        self.facilities = facilities
+        self.by_facility = {f.facility_id: f for f in items}
+        self.surplus = {f.facility_id: transferable_surplus(f, review_period) for f in items}
+        self.expiring = {f.facility_id: f.expiring_waste for f in items}
+
+    def donors_for(self, receiver: Forecast) -> list[tuple[float, str]]:
+        """(distance, donor id): donors with expiring stock first (it would be wasted), then nearest."""
+        to_fac = self.facilities[receiver.facility_id]
+        ranked = sorted(
+            (0 if self.expiring[fid] > 0 else 1, haversine_km(self.facilities[fid], to_fac), fid)
+            for fid, qty in self.surplus.items()
+            if qty > 0 and fid != receiver.facility_id
+        )
+        return [(distance, fid) for _, distance, fid in ranked]
+
+    def supply(self, receiver: Forecast, max_distance_km: float) -> list[Transfer]:
+        """Cover the receiver's bridging need from the best donors in reach."""
+        need = bridging_need(receiver)
+        transfers: list[Transfer] = []
+        for distance, donor_id in self.donors_for(receiver):
+            if need == 0:
+                break
+            if not _reachable(receiver, distance, max_distance_km):
+                continue
+            donor = self.by_facility[donor_id]
+            qty = min(need, self.surplus[donor_id])
+            limit = usable_before_expiry(receiver, donor)
+            if limit is not None:
+                qty = min(qty, limit)
+            if qty <= 0:
+                continue
+            saved = min(qty, self.expiring[donor_id])
+            self.expiring[donor_id] -= saved
+            self.surplus[donor_id] -= qty
+            need -= qty
+            transfers.append(_make_transfer(receiver, donor, self.facilities, distance, qty, saved))
+        return transfers
+
+
 def plan_transfers(
     forecasts: list[Forecast],
     facilities: dict[str, Facility],
@@ -127,59 +200,8 @@ def plan_transfers(
 
     transfers: list[Transfer] = []
     for items in by_medicine.values():
-        by_facility = {f.facility_id: f for f in items}
-        surplus = {f.facility_id: transferable_surplus(f, review_period) for f in items}
-        expiring = {f.facility_id: f.expiring_waste for f in items}
-        receivers = sorted(
-            (f for f in items if f.risk in (RiskLevel.CRITICAL, RiskLevel.HIGH)),
-            key=priority_key,
-        )
+        planner = _MedicinePlanner(items, facilities, review_period)
+        receivers = sorted((f for f in items if f.risk in (RiskLevel.CRITICAL, RiskLevel.HIGH)), key=priority_key)
         for receiver in receivers:
-            need = bridging_need(receiver)
-            if need == 0:
-                continue
-            to_fac = facilities[receiver.facility_id]
-            # Expiring stock first (it would otherwise be wasted), then the nearest donor.
-            donors = sorted(
-                (0 if expiring[fid] > 0 else 1, haversine_km(facilities[fid], to_fac), fid)
-                for fid, qty in surplus.items()
-                if qty > 0 and fid != receiver.facility_id
-            )
-            for _, distance, donor_id in donors:
-                if need == 0:
-                    break
-                if distance > max_distance_km:
-                    continue
-                if receiver.cold_chain and travel_minutes(distance) > COLD_CHAIN_MAX_MINUTES:
-                    continue
-                donor = by_facility[donor_id]
-                qty = min(need, surplus[donor_id])
-                limit = usable_before_expiry(receiver, donor)
-                if limit is not None:
-                    qty = min(qty, limit)
-                if qty <= 0:
-                    continue
-                saved = min(qty, expiring[donor_id])
-                expiring[donor_id] -= saved
-                surplus[donor_id] -= qty
-                need -= qty
-                transfers.append(
-                    Transfer(
-                        id=transfer_id(receiver.medicine_id, donor_id, receiver.facility_id),
-                        medicine_id=receiver.medicine_id,
-                        medicine_name=receiver.medicine_name,
-                        unit=receiver.unit,
-                        from_facility_id=donor_id,
-                        from_facility_name=facilities[donor_id].name,
-                        to_facility_id=receiver.facility_id,
-                        to_facility_name=receiver.facility_name,
-                        quantity=qty,
-                        distance_km=round(distance, 1),
-                        travel_minutes=travel_minutes(distance),
-                        prevents_waste=saved,
-                        cold_chain=receiver.cold_chain,
-                        reason=_transfer_reason(receiver, donor, qty, saved),
-                        maps_url=maps_directions_url(facilities[donor_id], to_fac),
-                    )
-                )
+            transfers += planner.supply(receiver, max_distance_km)
     return transfers

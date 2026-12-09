@@ -16,6 +16,7 @@ import logging
 import threading
 import time
 from collections import OrderedDict
+from typing import Any
 
 import httpx
 
@@ -110,9 +111,9 @@ def _error_status(resp: httpx.Response) -> str:
         return "unknown"
 
 
-def _extract_text(data: dict[str, object]) -> str:
+def _extract_text(data: dict[str, Any]) -> str:
     """Text of the first candidate; raises KeyError with the finish reason if there is none."""
-    candidate = data["candidates"][0]  # type: ignore[index]
+    candidate: dict[str, Any] = data["candidates"][0]
     parts = candidate.get("content", {}).get("parts")
     if not parts:
         raise KeyError(f"no text (finishReason={candidate.get('finishReason', 'unknown')})")

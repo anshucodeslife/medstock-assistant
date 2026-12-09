@@ -107,21 +107,11 @@ class InventoryStore:
         proposal (wrong id, too many units) is rejected rather than applied.
         """
         with self._lock:
-            proposal = next((t for t in self._snapshot(today)[1] if t.id == transfer_id), None)
-            if proposal is None:
-                raise TransferRejectedError("This transfer is no longer proposed. Refresh to see current proposals.")
+            proposal = self._current_proposal(transfer_id, today)
             qty = proposal.quantity if quantity is None else quantity
             if qty > proposal.quantity:
                 raise TransferRejectedError(f"At most {proposal.quantity} {proposal.unit}s can be moved safely.")
-            donor_key = (proposal.from_facility_id, proposal.medicine_id)
-            receiver_key = (proposal.to_facility_id, proposal.medicine_id)
-            donor, receiver = self._items[donor_key], self._items[receiver_key]
-            # The receiver's batch is now mixed; keep the earlier expiry to stay on the safe side.
-            expiries = [d for d in (donor.expiry_days, receiver.expiry_days) if d is not None]
-            self._items[donor_key] = donor.model_copy(update={"stock": donor.stock - qty})
-            self._items[receiver_key] = receiver.model_copy(
-                update={"stock": receiver.stock + qty, "expiry_days": min(expiries) if expiries else None}
-            )
+            self._move_stock(proposal, qty)
             record = TransferRecord(
                 transfer_id=proposal.id,
                 medicine_id=proposal.medicine_id,
@@ -138,6 +128,23 @@ class InventoryStore:
             self._approved.append(record)
             self._cache = None
             return record
+
+    def _current_proposal(self, transfer_id: str, today: date) -> Transfer:
+        proposal = next((t for t in self._snapshot(today)[1] if t.id == transfer_id), None)
+        if proposal is None:
+            raise TransferRejectedError("This transfer is no longer proposed. Refresh to see current proposals.")
+        return proposal
+
+    def _move_stock(self, proposal: Transfer, qty: int) -> None:
+        donor_key = (proposal.from_facility_id, proposal.medicine_id)
+        receiver_key = (proposal.to_facility_id, proposal.medicine_id)
+        donor, receiver = self._items[donor_key], self._items[receiver_key]
+        # The receiver's batch is now mixed; keep the earlier expiry to stay on the safe side.
+        expiries = [d for d in (donor.expiry_days, receiver.expiry_days) if d is not None]
+        self._items[donor_key] = donor.model_copy(update={"stock": donor.stock - qty})
+        self._items[receiver_key] = receiver.model_copy(
+            update={"stock": receiver.stock + qty, "expiry_days": min(expiries) if expiries else None}
+        )
 
     def record(self, facility_id: str, update: StockUpdate) -> StockItem:
         """Apply a daily register entry: received stock is added, consumption is subtracted and logged."""

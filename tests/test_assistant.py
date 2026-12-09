@@ -182,3 +182,22 @@ def test_rate_limiter_bounds_tracked_clients():
     for ip in ("a", "b", "c", "d"):
         rl.allow(ip, now=0)
     assert len(rl._hits) <= 3
+
+
+def test_intent_enum_accepts_plain_strings(store):
+    assert assistant.build_facts("help", _ctx(store), [], []) == list(assistant.HELP_LINES)
+    assert assistant.detect_intent("how much should we buy?", None) is assistant.Intent.REORDER
+
+
+def test_every_intent_has_a_fact_builder():
+    assert set(assistant.FACT_BUILDERS) == set(assistant.Intent)
+
+
+def test_medicine_status_without_a_medicine_falls_back_to_overview(store):
+    lines = assistant.build_facts(assistant.Intent.MEDICINE_STATUS, _ctx(store), [], [])
+    assert "Good news" in lines[0]
+
+
+def test_unknown_intent_is_rejected(store):
+    with pytest.raises(ValueError):
+        assistant.build_facts("dance", _ctx(store), [], [])
