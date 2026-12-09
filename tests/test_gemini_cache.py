@@ -111,12 +111,46 @@ OK_BODY = {"candidates": [{"content": {"parts": [{"text": "Fine."}]}}]}
 def test_retired_model_falls_back_to_latest_flash(monkeypatch):
     assert _run_scripted(monkeypatch, [(404, {}), (200, OK_BODY)]) == "Fine."
     assert "gemini-2.5-flash" in _Scripted.urls[0]
-    assert gemini.FALLBACK_MODEL in _Scripted.urls[1]
+    assert gemini.FALLBACK_MODELS[0] in _Scripted.urls[1]
 
 
-def test_no_fallback_loop_when_already_on_fallback(monkeypatch):
-    assert _run_scripted(monkeypatch, [(404, {})], model=gemini.FALLBACK_MODEL) is None
-    assert len(_Scripted.urls) == 1
+def test_overloaded_models_are_skipped_until_one_answers(monkeypatch):
+    assert _run_scripted(monkeypatch, [(503, {}), (429, {}), (200, OK_BODY)]) == "Fine."
+    assert len(_Scripted.urls) == 3
+
+
+def test_gives_up_after_last_model(monkeypatch):
+    assert _run_scripted(monkeypatch, [(503, {}), (503, {}), (503, {})]) is None
+
+
+def test_no_duplicate_model_in_chain(monkeypatch):
+    assert _run_scripted(monkeypatch, [(404, {}), (404, {})], model=gemini.FALLBACK_MODELS[0]) is None
+    assert len(_Scripted.urls) == 2
+
+
+def test_timeout_moves_to_next_model(monkeypatch):
+    calls = []
+
+    class Client(_Scripted):
+        async def post(self, url, json, headers):
+            calls.append(url)
+            if len(calls) == 1:
+                raise gemini.httpx.ReadTimeout("slow")
+            return await super().post(url, json, headers)
+
+    _Scripted.queue, _Scripted.urls = [(200, OK_BODY)], []
+    monkeypatch.setattr(gemini.httpx, "AsyncClient", Client)
+    assert asyncio.run(gemini.generate("s", "p", make_settings(gemini_api_key="k"))) == "Fine."
+    assert len(calls) == 2
+
+
+def test_timeout_on_last_model_gives_up(monkeypatch):
+    class Client(_Scripted):
+        async def post(self, url, json, headers):
+            raise gemini.httpx.ReadTimeout("slow")
+
+    monkeypatch.setattr(gemini.httpx, "AsyncClient", Client)
+    assert asyncio.run(gemini.generate("s", "p", make_settings(gemini_api_key="k"))) is None
 
 
 def test_error_status_is_logged_without_secrets(monkeypatch, caplog):
@@ -124,6 +158,7 @@ def test_error_status_is_logged_without_secrets(monkeypatch, caplog):
     with caplog.at_level("WARNING"):
         assert _run_scripted(monkeypatch, [(403, body)]) is None
     assert "HTTP 403 PERMISSION_DENIED" in caplog.text
+    assert len(_Scripted.urls) == 1  # a bad key is not retried on other models
     assert "secret details" not in caplog.text and "k" not in caplog.records[-1].args
 
 

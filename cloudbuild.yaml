@@ -30,7 +30,7 @@ steps:
       - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID
       - --region=${_REGION}
       - --allow-unauthenticated
-      - --set-env-vars=GEMINI_MODEL=gemini-2.5-flash,GOOGLE_CLOUD_PROJECT=$PROJECT_ID
+      - --set-env-vars=GEMINI_MODEL=gemini-3.5-flash-lite,GOOGLE_CLOUD_PROJECT=$PROJECT_ID
       - --set-secrets=GEMINI_API_KEY=gemini-api-key:latest
 
 images:

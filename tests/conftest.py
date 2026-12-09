@@ -14,7 +14,7 @@ TODAY = date(2026, 12, 8)
 def make_settings(**overrides) -> Settings:
     base = {
         "gemini_api_key": None,
-        "gemini_model": "gemini-2.5-flash",
+        "gemini_model": "gemini-3.5-flash-lite",
         "gemini_timeout_s": 5.0,
         "review_period_days": 14,
         "rate_limit_per_minute": 1000,

@@ -46,8 +46,8 @@ def get_settings() -> Settings:
     key = os.getenv("GEMINI_API_KEY", "").strip() or None
     return Settings(
         gemini_api_key=key,
-        gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip(),
-        gemini_timeout_s=float(_env_int("GEMINI_TIMEOUT_S", 12, 1, 60)),
+        gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip(),
+        gemini_timeout_s=float(_env_int("GEMINI_TIMEOUT_S", 8, 1, 60)),
         review_period_days=_env_int("REVIEW_PERIOD_DAYS", 14, 1, 90),
         rate_limit_per_minute=_env_int("RATE_LIMIT_PER_MINUTE", 30, 1, 1000),
         google_cloud_project=os.getenv("GOOGLE_CLOUD_PROJECT", "").strip() or None,

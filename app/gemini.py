@@ -27,8 +27,10 @@ API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:gener
 # Gemini 2.5+ models "think" before answering and thinking tokens count towards
 # this limit, so it is set well above the ~150-word answer the prompt asks for.
 MAX_OUTPUT_TOKENS = 2048
-# Google's alias for its current Flash model; used if the configured model is retired (HTTP 404).
-FALLBACK_MODEL = "gemini-flash-latest"
+# Tried in order after the configured model if it is retired (404), overloaded (503),
+# rate-limited (429) or times out. The "-latest" aliases follow Google's current models.
+FALLBACK_MODELS = ("gemini-flash-lite-latest", "gemini-flash-latest")
+RETRYABLE_STATUS = frozenset({404, 429, 500, 503})
 CACHE_SIZE = 256
 CACHE_TTL_S = 300.0
 
@@ -128,31 +130,36 @@ async def generate(system_instruction: str, prompt: str, settings: Settings) -> 
 
     headers = {"x-goog-api-key": settings.gemini_api_key or "", "Content-Type": "application/json"}
     payload = build_payload(system_instruction, prompt)
-    models = [settings.gemini_model]
-    if settings.gemini_model != FALLBACK_MODEL:
-        models.append(FALLBACK_MODEL)
+    models = [settings.gemini_model, *(m for m in FALLBACK_MODELS if m != settings.gemini_model)]
     started = time.perf_counter()
-    try:
-        async with httpx.AsyncClient(timeout=settings.gemini_timeout_s) as client:
-            for model in models:
+    text = ""
+    async with httpx.AsyncClient(timeout=settings.gemini_timeout_s) as client:
+        for model in models:
+            last = model == models[-1]
+            try:
                 resp = await client.post(API_URL.format(model=model), json=payload, headers=headers)
-                if resp.status_code == 404 and model != models[-1]:
-                    logger.warning("Gemini model %s not found, trying %s", model, models[-1])
-                    continue
                 if resp.status_code >= 400:
                     # Status code and Google's error status only: never the key, prompt or body.
                     logger.warning(
-                        "Gemini unavailable, using rule-based reply (HTTP %s %s, model %s)",
+                        "Gemini model %s failed (HTTP %s %s)%s",
+                        model,
                         resp.status_code,
                         _error_status(resp),
-                        model,
+                        "" if last or resp.status_code not in RETRYABLE_STATUS else ", trying next model",
                     )
+                    if resp.status_code in RETRYABLE_STATUS and not last:
+                        continue
                     return None
+                text = _extract_text(resp.json())
                 break
-            text = _extract_text(resp.json())
-    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, AttributeError) as exc:
-        logger.warning("Gemini unavailable, using rule-based reply (%s: %s)", type(exc).__name__, exc)
-        return None
+            except httpx.TimeoutException:
+                logger.warning("Gemini model %s timed out%s", model, "" if last else ", trying next model")
+                if not last:
+                    continue
+                return None
+            except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, AttributeError) as exc:
+                logger.warning("Gemini unavailable, using rule-based reply (%s: %s)", type(exc).__name__, exc)
+                return None
 
     logger.info("Gemini answered in %.0f ms", (time.perf_counter() - started) * 1000)
     if not text:

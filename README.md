@@ -93,7 +93,7 @@ A new order takes the full lead time; a transfer from a nearby facility arrives 
 
 | Service | How it is used |
 |---|---|
-| **Gemini API** (`gemini-2.5-flash`) | Rephrases the computed facts for each role, with a strict grounding instruction, low temperature, platform safety settings and a cached answer per prompt ([app/gemini.py](app/gemini.py)) |
+| **Gemini API** (`gemini-3.5-flash-lite`) | Rephrases the computed facts for each role, with a strict grounding instruction, low temperature, platform safety settings and a cached answer per prompt ([app/gemini.py](app/gemini.py)) |
 | **Google Maps** (Maps URLs) | Driving directions for every suggested transfer ([app/redistribution.py](app/redistribution.py)) |
 | **Cloud Run** | Serverless hosting of the container (non-root, slim image) |
 | **Cloud Build + Artifact Registry** | [cloudbuild.yaml](cloudbuild.yaml) lints, type-checks and tests, then builds, pushes and deploys |
@@ -175,7 +175,7 @@ gcloud run deploy medstock-sentinel \
   --source . \
   --region asia-south1 \
   --allow-unauthenticated \
-  --set-env-vars GEMINI_MODEL=gemini-2.5-flash \
+  --set-env-vars GEMINI_MODEL=gemini-3.5-flash-lite \
   --set-secrets GEMINI_API_KEY=gemini-api-key:latest   # or --set-env-vars GEMINI_API_KEY=...
 ```
 
