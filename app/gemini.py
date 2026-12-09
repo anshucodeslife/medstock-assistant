@@ -24,7 +24,11 @@ from app.config import Settings
 logger = logging.getLogger(__name__)
 
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-MAX_OUTPUT_TOKENS = 600
+# Gemini 2.5+ models "think" before answering and thinking tokens count towards
+# this limit, so it is set well above the ~150-word answer the prompt asks for.
+MAX_OUTPUT_TOKENS = 2048
+# Google's alias for its current Flash model; used if the configured model is retired (HTTP 404).
+FALLBACK_MODEL = "gemini-flash-latest"
 CACHE_SIZE = 256
 CACHE_TTL_S = 300.0
 
@@ -96,6 +100,23 @@ def build_payload(system_instruction: str, prompt: str) -> dict[str, object]:
     }
 
 
+def _error_status(resp: httpx.Response) -> str:
+    """Google's error status (e.g. PERMISSION_DENIED). Safe to log: never contains the key or prompt."""
+    try:
+        return str(resp.json()["error"]["status"])
+    except (ValueError, KeyError, TypeError):
+        return "unknown"
+
+
+def _extract_text(data: dict[str, object]) -> str:
+    """Text of the first candidate; raises KeyError with the finish reason if there is none."""
+    candidate = data["candidates"][0]  # type: ignore[index]
+    parts = candidate.get("content", {}).get("parts")
+    if not parts:
+        raise KeyError(f"no text (finishReason={candidate.get('finishReason', 'unknown')})")
+    return "".join(p.get("text", "") for p in parts).strip()
+
+
 async def generate(system_instruction: str, prompt: str, settings: Settings) -> str | None:
     """Return Gemini's text answer, or None if it is unavailable."""
     if not settings.gemini_enabled:
@@ -106,24 +127,31 @@ async def generate(system_instruction: str, prompt: str, settings: Settings) -> 
         return cached
 
     headers = {"x-goog-api-key": settings.gemini_api_key or "", "Content-Type": "application/json"}
+    payload = build_payload(system_instruction, prompt)
+    models = [settings.gemini_model]
+    if settings.gemini_model != FALLBACK_MODEL:
+        models.append(FALLBACK_MODEL)
     started = time.perf_counter()
     try:
         async with httpx.AsyncClient(timeout=settings.gemini_timeout_s) as client:
-            resp = await client.post(
-                API_URL.format(model=settings.gemini_model),
-                json=build_payload(system_instruction, prompt),
-                headers=headers,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-        parts = data["candidates"][0]["content"]["parts"]
-        text = "".join(p.get("text", "") for p in parts).strip()
-    except httpx.HTTPStatusError as exc:
-        # Log only the status code: never the key, prompt or response body.
-        logger.warning("Gemini unavailable, using rule-based reply (HTTP %s)", exc.response.status_code)
-        return None
-    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
-        logger.warning("Gemini unavailable, using rule-based reply (%s)", type(exc).__name__)
+            for model in models:
+                resp = await client.post(API_URL.format(model=model), json=payload, headers=headers)
+                if resp.status_code == 404 and model != models[-1]:
+                    logger.warning("Gemini model %s not found, trying %s", model, models[-1])
+                    continue
+                if resp.status_code >= 400:
+                    # Status code and Google's error status only: never the key, prompt or body.
+                    logger.warning(
+                        "Gemini unavailable, using rule-based reply (HTTP %s %s, model %s)",
+                        resp.status_code,
+                        _error_status(resp),
+                        model,
+                    )
+                    return None
+                break
+            text = _extract_text(resp.json())
+    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, AttributeError) as exc:
+        logger.warning("Gemini unavailable, using rule-based reply (%s: %s)", type(exc).__name__, exc)
         return None
 
     logger.info("Gemini answered in %.0f ms", (time.perf_counter() - started) * 1000)
